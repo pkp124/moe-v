@@ -9,7 +9,7 @@ import heapq, sys
 import numpy as np
 
 E, TOPK, D, H, P = 64, 8, 2048, 1024, 64
-BW = 11.0                       # bytes/ns that 8 or more gem5 cores reach together (dram_speed.c)
+BW = 11.0                       # bytes/ns that 16 gem5 cores reach together (dram_speed.c)
 SPEED = {'n': (4.79, 3.74), 'w': (11.28, 5.51)}   # MAC/cycle from L1 with 8 tokens, 1 token
 SPEED_DRAM = {'n': (3.86, 2.90), 'w': (9.84, 3.32)}   # from DRAM, with kernels that prefetch (fetch_ahead.c)
 CLAIM, STEAL = 80., 95.         # cycles with 16 harts competing, measured on gem5 (claim_cost.c)

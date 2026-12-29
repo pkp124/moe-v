@@ -38,19 +38,19 @@ flowchart LR
 
 1. **It is the fastest option for one token** that needs no extra hardware, and close to the stride prefetcher with 8.
 2. **It needs no room in L2 for a second block**, so nothing is evicted before it is used.
-3. **It works from every level.** Speed is almost the same with weights in L2, L3 or DRAM.
+3. **It works from every level.** Speed is almost the same with weights in L2, L3 or DRAM, except that the wide core with one token is 18% slower from DRAM.
 
-The distance is not critical. On one core, 16, 32 and 64 rows are within 10% of each other. On 16 cores they differ by up to 15%, in no clear order. 8 rows are too few for one token.
+The distance is not critical. With one token, 32 rows are 3% to 4% slower than 16 on one or two cores, and 64 rows 12% to 16%. 8 rows are too few there. On 16 cores, 16 to 64 rows are within 9% of each other.
 
 ## Consequences
 
 - **Weights that are already in L1 are multiplied 12% to 23% slower**, probably because each prefetch takes a turn on the memory port. Panels of 64 kB or more never fit in L1.
-- With many tokens, later passes over a panel pay this too. The model puts the shared list at 1.19 times the ideal time with 128 tokens, above the 1.15 that step 3 asks for. Cutting blocks to fit L1 and prefetching only in the first pass should remove most of it ([issue 18](https://github.com/pkp124/moe-v/issues/18)).
+- With many tokens, later passes over a panel pay this too. The model puts the shared list at 1.19 times the ideal time with 128 tokens, above the 1.15 that step 3 asks for. Cutting blocks to fit L1 and prefetching only in the first pass should remove most of it ([issue 18](https://github.com/pkp124/moe-v/issues/18)). Whether to keep 1.15 is for Phani to decide in [issue 9](https://github.com/pkp124/moe-v/issues/9).
 - A cache only needs room for one block, so `blocks_ahead` is 0 there. The setting stays for DMA.
 - A kernel that reads from a scratchpad needs no prefetch.
 - Each panel's prefetches run 1 kB past its end, which is up to 2% more reading. A prefetch never faults.
 - Cores without the Zicbop extension ignore the instruction, and run at the speed of "nothing ahead".
-- **DRAM bandwidth is now the limit for few tokens on many cores.** 16 cores reach 11 bytes per cycle, but less than half of that when they read at the same offset in blocks 256 kB apart, probably because their reads then fall in the same DRAM banks. With 2 kB of space between panels, the 8 + 8 system needed 0.58 million cycles instead of 1.02 with one token, and 0.81 instead of 1.20 with 8.
+- **DRAM bandwidth is now the limit for few tokens on many cores.** 16 cores reach 11 bytes per cycle, but less than half of that when they read at the same offset in blocks 256 kB apart, probably because their reads then fall in the same DRAM banks. With 2 kB of space between panels ([issue 26](https://github.com/pkp124/moe-v/issues/26)), the 8 + 8 system needed 0.58 million cycles instead of 1.02 with one token, and 0.81 instead of 1.20 with 8.
 
 ## Evidence
 

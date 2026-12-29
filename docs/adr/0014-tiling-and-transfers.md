@@ -1,6 +1,6 @@
 # 0014. Tile experts by weight block, and fetch one block ahead
 
-**Status:** Accepted, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults. [ADR 0016](0016-kernels-prefetch.md) replaces prefetching one block ahead on caches: kernels prefetch a few rows ahead instead.
+**Status:** Accepted, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults. [ADR 0016](0016-kernels-prefetch.md) replaces prefetching one block ahead on caches: kernels prefetch a few rows ahead instead, and a block may fill the core's whole share of L2.
 
 ## Context
 

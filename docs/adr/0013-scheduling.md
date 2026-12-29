@@ -69,7 +69,7 @@ flowchart LR
 ```
 
 - **Mixed order** alternates tasks that have many tokens with tasks that have few. Tasks with many tokens keep cores busy, and tasks with few keep DRAM busy, so running both at once uses the two together. Largest first, as in ADR 0003, does one and then the other.
-- Each worker claims one task ahead, so its data can arrive in time. A claimed task is never taken back.
+- A worker that fetches by DMA claims one task ahead, so its data can arrive in time. On caches it claims none ahead ([ADR 0016](0016-kernels-prefetch.md)). A claimed task is never taken back.
 - A down task waits until its expert's gate and up tasks are done, tracked by one counter for each expert. Every task waits only for tasks earlier in the list, and workers run theirs in list order, so they can't block each other forever.
 - Handing out tasks stays behind one function, `next_task`, so another method can be tried without touching tasks or kernels.
 

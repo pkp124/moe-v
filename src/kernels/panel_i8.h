@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 /* How far ahead of its multiplications a vector kernel prefetches weights. A
- * row is one cache line. 0 turns it off. From DRAM on gem5, 16 to 64 rows are
- * about equally fast. */
+ * row is one cache line. 0 turns it off. On gem5, 16 is best
+ * for one token on one or two cores (ADR 0016). */
 #ifndef MOEV_ROWS_AHEAD
 #define MOEV_ROWS_AHEAD 16
 #endif

@@ -23,13 +23,13 @@ moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 ```
 
-`fetch_ahead.c` lists its settings at the top. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2.
+`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of the first `cmake --preset gem5`. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2.
 
 ## What the model assumes
 
 - 64 experts with 8 active, in int8. Expert popularity is skewed so that the busiest expert gets 5.5 times the average with 128 tokens. This is a guess at OLMoE's real spread, based on [published measurements](https://arxiv.org/pdf/2503.05066).
 - Core speeds measured on gem5 at 1 GHz with weights in L1 ([layout-width](../layout-width/README.md)). Weights that have arrived in L2 or a scratchpad are assumed to be as fast: 4.8 multiply-adds per cycle on VLEN 256 and 11.3 on VLEN 1024 with 8 or more tokens, and 3.7 and 5.5 with one.
-- 11 GB/s of usable DRAM bandwidth, shared equally between copies. 16 cores reach that on gem5 when they read at different offsets, and 4.9 when all read at the same offset. One copy gets at most 16 GB/s by DMA (an assumption), 7.1 with a stride prefetcher and 0.44 without. The last two come from gem5 measurements.
+- 11 GB/s of usable DRAM bandwidth, shared equally between copies. 16 cores reach that on gem5 when they read at different offsets, and 4.5 when all read at the same offset. One copy gets at most 16 GB/s by DMA (an assumption), 7.1 with a stride prefetcher and 0.44 without. The last two come from gem5 measurements.
 - Kernels that prefetch multiply while their weights arrive, at the speeds measured from DRAM: 3.9 multiply-adds per cycle on VLEN 256 and 9.8 on VLEN 1024 with 8 tokens, and 2.9 and 3.3 with one. The ideal time still uses the speeds from L1.
 - Down tasks use two 64 kB panels at once. Table 5 of the results shows that this size hardly matters.
 - Reading inputs, writing results and merging are free. Two cores that read the same weights both load DRAM.
@@ -38,5 +38,6 @@ moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 
 ## Limits
 
+- For kernels that prefetch, the model spreads the DRAM reads over the whole task, but a kernel reads DRAM only in its first pass. It is therefore too optimistic when many cores run a few tokens: 0.58 million cycles for the 8-token case of `fetch_ahead.c` on 8 + 8 cores, against 0.81 on gem5 with space between panels.
 - In `claim_cost.c`, no owner uses its queue while others steal from it, so real stealing costs more than shown.
 - gem5's MinorCPU and cache model are not a real chip. Use the numbers to compare options only.
