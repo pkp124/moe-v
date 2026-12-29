@@ -1,0 +1,276 @@
+#include "moev/schedule.h"
+
+#include <stdalign.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+
+/* What has happened to a task. */
+enum { CLAIMED = 1, STARTED = 2 };
+
+/* Where a hart is in the list, if not every hart may run every task. */
+typedef struct {
+    alignas(MOEV_WORKSPACE_ALIGN) uint32_t position;
+} cursor;
+
+struct moev_run_state {
+    alignas(MOEV_WORKSPACE_ALIGN) atomic_uint next;
+    alignas(MOEV_WORKSPACE_ALIGN) atomic_uint broken_rules;
+    cursor *cursors;         /* per hart */
+    atomic_uint *unfinished; /* per expert: gate and up tasks still to finish */
+    atomic_uint *progress;   /* per task: CLAIMED and STARTED */
+};
+
+const moev_schedule moev_default_schedule = {.blocks_ahead = 1, .order = MOEV_ORDER_MIXED};
+
+static bool may_run(const moev_run *run, const moev_task *task, uint32_t hart)
+{
+    const uint64_t *harts = run->schedule->expert_harts;
+    return !harts || (harts[task->expert] >> hart & 1);
+}
+
+const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t hart)
+{
+    (void) state;
+    struct moev_run_state *s = run->state;
+
+    if (!run->schedule->expert_harts) {
+        /* The tasks were written before the harts started, so the counter does
+         * not have to order any other memory access. */
+        uint32_t i = atomic_fetch_add_explicit(&s->next, 1, memory_order_relaxed);
+        return i < run->num_tasks ? run->list[i] : NULL;
+    }
+
+    uint32_t *position = &s->cursors[hart].position;
+    while (*position < run->num_tasks) {
+        const moev_task *task = run->list[(*position)++];
+        atomic_uint *progress = &s->progress[task - run->tasks];
+        if (may_run(run, task, hart) &&
+            !(atomic_load_explicit(progress, memory_order_relaxed) & CLAIMED) &&
+            !(atomic_fetch_or_explicit(progress, CLAIMED, memory_order_relaxed) & CLAIMED)) {
+            return task;
+        }
+    }
+    return NULL;
+}
+
+/* Gate and up tasks before down tasks, then most work first. Tasks that are
+ * equal stay in the order in which they were listed. */
+static bool goes_before(const moev_task *a, const moev_task *b, enum moev_order order)
+{
+    if (a->stage != b->stage) {
+        return a->stage == MOEV_GATE_UP;
+    }
+    uint64_t work_a = (uint64_t) a->tokens * a->weight_bytes;
+    uint64_t work_b = (uint64_t) b->tokens * b->weight_bytes;
+    if (order != MOEV_ORDER_AS_LISTED && work_a != work_b) {
+        return work_a > work_b;
+    }
+    return a < b;
+}
+
+static void sift_down(const moev_task **list, size_t root, size_t count, enum moev_order order)
+{
+    for (size_t child; (child = 2 * root + 1) < count; root = child) {
+        if (child + 1 < count && goes_before(list[child], list[child + 1], order)) {
+            child++;
+        }
+        if (!goes_before(list[root], list[child], order)) {
+            return;
+        }
+        const moev_task *swap = list[root];
+        list[root] = list[child];
+        list[child] = swap;
+    }
+}
+
+/* Heapsort, because firmware has no qsort and it needs no extra memory. */
+static void sort(const moev_task **list, size_t count, enum moev_order order)
+{
+    for (size_t root = count / 2; root-- > 0;) {
+        sift_down(list, root, count, order);
+    }
+    for (size_t last = count; last-- > 1;) {
+        const moev_task *swap = list[0];
+        list[0] = list[last];
+        list[last] = swap;
+        sift_down(list, 0, last, order);
+    }
+}
+
+/* Turns a b c d e into a e b d c. */
+static void alternate(const moev_task **dst, const moev_task *const *sorted, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        dst[i] = sorted[i % 2 ? count - 1 - i / 2 : i / 2];
+    }
+}
+
+static moev_status check(const moev_run *run)
+{
+    const moev_schedule *schedule = run->schedule;
+    if (run->num_workers == 0 || run->num_workers > MOEV_MAX_WORKERS ||
+        schedule->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD || schedule->order > MOEV_ORDER_AS_LISTED) {
+        return MOEV_ERR_SCHEDULE;
+    }
+
+    size_t blocks = schedule->blocks_ahead + 1;
+    for (uint32_t h = 0; h < run->num_workers; h++) {
+        if (schedule->block_bytes > run->workers[h].fast_bytes / blocks) {
+            return MOEV_ERR_FAST_MEMORY;
+        }
+    }
+
+    for (uint32_t i = 0; i < run->num_tasks; i++) {
+        const moev_task *task = &run->tasks[i];
+        if (task->expert >= run->num_experts || task->stage > MOEV_DOWN) {
+            return MOEV_ERR_SCHEDULE;
+        }
+        bool has_worker = false;
+        for (uint32_t h = 0; h < run->num_workers; h++) {
+            if (!may_run(run, task, h)) {
+                continue;
+            }
+            has_worker = true;
+            size_t block =
+                schedule->block_bytes ? schedule->block_bytes : run->workers[h].fast_bytes / blocks;
+            if (task->weight_bytes > block) {
+                return MOEV_ERR_BLOCK_SIZE;
+            }
+        }
+        if (!has_worker) {
+            return MOEV_ERR_NO_WORKER;
+        }
+    }
+    return MOEV_OK;
+}
+
+size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32_t num_workers)
+{
+    /* The list is there twice, because mixed order is not made in place. */
+    return sizeof(struct moev_run_state) + num_workers * sizeof(cursor) +
+           2 * num_tasks * sizeof(moev_task *) +
+           ((size_t) num_experts + num_tasks) * sizeof(atomic_uint);
+}
+
+moev_status moev_run_init(moev_run *run, void *workspace)
+{
+    if ((uintptr_t) workspace % MOEV_WORKSPACE_ALIGN) {
+        return MOEV_ERR_SCHEDULE;
+    }
+    moev_status status = check(run);
+    if (status != MOEV_OK) {
+        return status;
+    }
+
+    /* Largest alignment first, so there are no gaps. */
+    struct moev_run_state *s = workspace;
+    s->cursors = (cursor *) (s + 1);
+    const moev_task **sorted = (const moev_task **) (s->cursors + run->num_workers);
+    const moev_task **list = sorted + run->num_tasks;
+    s->unfinished = (atomic_uint *) (list + run->num_tasks);
+    s->progress = s->unfinished + run->num_experts;
+
+    atomic_init(&s->next, 0);
+    atomic_init(&s->broken_rules, 0);
+    for (uint32_t h = 0; h < run->num_workers; h++) {
+        s->cursors[h].position = 0;
+    }
+    for (uint32_t e = 0; e < run->num_experts; e++) {
+        atomic_init(&s->unfinished[e], 0);
+    }
+
+    size_t gate_up = 0;
+    for (uint32_t i = 0; i < run->num_tasks; i++) {
+        const moev_task *task = &run->tasks[i];
+        atomic_init(&s->progress[i], 0);
+        sorted[i] = task;
+        if (task->stage == MOEV_GATE_UP) {
+            gate_up++;
+            atomic_fetch_add_explicit(&s->unfinished[task->expert], 1, memory_order_relaxed);
+        }
+    }
+
+    sort(sorted, run->num_tasks, run->schedule->order);
+    run->list = sorted;
+    if (run->schedule->order == MOEV_ORDER_MIXED) {
+        alternate(list, sorted, gate_up);
+        alternate(list + gate_up, sorted + gate_up, run->num_tasks - gate_up);
+        run->list = list;
+    }
+    run->state = s;
+    return MOEV_OK;
+}
+
+static void run_one(const moev_run *run, const moev_task *task, uint32_t hart)
+{
+    struct moev_run_state *s = run->state;
+    atomic_uint *unfinished = &s->unfinished[task->expert];
+
+    if (!may_run(run, task, hart)) {
+        atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
+    }
+    if (atomic_fetch_or_explicit(&s->progress[task - run->tasks], STARTED, memory_order_relaxed) &
+        STARTED) {
+        atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
+        return;
+    }
+
+    if (task->stage == MOEV_DOWN) {
+        /* Acquire pairs with the release below: the results of the gate and up
+         * tasks are visible once the counter reads 0. */
+        while (atomic_load_explicit(unfinished, memory_order_acquire) != 0) {
+        }
+    }
+    run->run_task(task, hart, run->context);
+    if (task->stage == MOEV_GATE_UP) {
+        atomic_fetch_sub_explicit(unfinished, 1, memory_order_release);
+    }
+}
+
+void moev_run_worker(const moev_run *run, uint32_t hart)
+{
+    const moev_schedule *schedule = run->schedule;
+    const moev_worker *worker = &run->workers[hart];
+    moev_next_task_fn next_task = schedule->next_task ? schedule->next_task : moev_next_shared;
+
+    /* Tasks that are claimed but not run yet, oldest at `first`. */
+    const moev_task *claimed[MOEV_MAX_BLOCKS_AHEAD + 1];
+    uint32_t first = 0;
+    uint32_t count = 0;
+    bool more = true;
+
+    for (;;) {
+        while (more && count <= schedule->blocks_ahead) {
+            const moev_task *task = next_task(run, schedule->state, hart);
+            if (!task) {
+                more = false;
+                break;
+            }
+            /* A task that runs right away gains nothing from a fetch. */
+            if (count > 0 && worker->fetch) {
+                worker->fetch(task->weights, task->weight_bytes);
+            }
+            claimed[(first + count++) % (MOEV_MAX_BLOCKS_AHEAD + 1)] = task;
+        }
+        if (count == 0) {
+            return;
+        }
+        run_one(run, claimed[first], hart);
+        first = (first + 1) % (MOEV_MAX_BLOCKS_AHEAD + 1);
+        count--;
+    }
+}
+
+moev_status moev_run_finish(const moev_run *run)
+{
+    struct moev_run_state *s = run->state;
+    if (atomic_load_explicit(&s->broken_rules, memory_order_relaxed)) {
+        return MOEV_ERR_TASKS;
+    }
+    for (uint32_t i = 0; i < run->num_tasks; i++) {
+        if (!(atomic_load_explicit(&s->progress[i], memory_order_relaxed) & STARTED)) {
+            return MOEV_ERR_TASKS;
+        }
+    }
+    return MOEV_OK;
+}

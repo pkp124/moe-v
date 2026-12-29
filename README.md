@@ -4,9 +4,9 @@ MoeV runs mixture-of-experts models on RISC-V systems whose cores have
 different vector lengths (VLEN). One copy of the weights serves every core, and
 each VLEN has its own kernel.
 
-**Status:** the int8 kernels and the shared weight layout work on QEMU and gem5. The
-runtime that shares work between cores comes next. The design and its reasons are
-in [docs/design.md](docs/design.md).
+**Status:** the int8 kernels, the shared weight layout and the runtime that shares
+tasks between cores work on QEMU and gem5. A full MoE layer comes next. The design
+and its reasons are in [docs/design.md](docs/design.md).
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,8 @@ cmake --workflow --preset qemu
 | --- | --- |
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
-| `host` | Layout and scalar kernel on your machine, with sanitizers |
+| `host` | Layout, scalar kernel and runtime on your machine, with the address and undefined behaviour sanitizers |
+| `host-tsan` | The same with the thread sanitizer, which finds data races |
 | `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 
 After the first run, `ctest --preset qemu -L vlen1024` runs one vector length,
@@ -74,6 +75,28 @@ moev_matmul_i8(kernel, &w, 0, moev_panel_count(cols), x, x_stride, tokens, out, 
 
 Weights must lie in -127 to 127. Inputs may use all of int8.
 
+## Share tasks between cores
+
+`MoeV::runtime` hands out tasks to one worker per core. It doesn't depend on the
+kernels, the platform or an operating system.
+
+```c
+moev_run run = {
+    .schedule = &moev_default_schedule,
+    .tasks = tasks, .num_tasks = num_tasks, .num_experts = num_experts,
+    .workers = workers, .num_workers = num_workers, /* fast memory of each core */
+    .run_task = run_task,
+};
+moev_run_init(&run, workspace);     /* one core: checks the schedule, orders the tasks */
+moev_run_worker(&run, core);        /* every core */
+moev_status s = moev_run_finish(&run); /* one core, once all workers are done */
+```
+
+To schedule differently, fill in your own `moev_schedule`: the order of tasks, how
+many to fetch ahead, which cores may run which expert, or a `next_task` function of
+your own. [firmware/schedule_check.c](firmware/schedule_check.c) shows both. See
+[ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change.
+
 ## Layout
 
 | Path | Contents |
@@ -81,6 +104,6 @@ Weights must lie in -127 to 127. Inputs may use all of int8.
 | `include/moev/` | Public headers |
 | `src/kernels/` | One file per kernel variant, sharing `panel_i8_block.inc` |
 | `systems/` | System descriptions |
-| `firmware/` | Start-up code and the firmware that checks and times the kernels |
+| `firmware/` | Start-up code and the firmware that checks and times the kernels and the runtime |
 | `cmake/` | Toolchain files and the functions that register tests |
 | `tests/` | Test programs for Linux, run by CTest |

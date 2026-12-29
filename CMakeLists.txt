@@ -7,7 +7,7 @@ project(
   LANGUAGES C ASM)
 
 option(MOEV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${PROJECT_IS_TOP_LEVEL})
-option(MOEV_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
+set(MOEV_SANITIZE "" CACHE STRING "Sanitizers to build with, such as address,undefined or thread")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(MoevCompileOptions)

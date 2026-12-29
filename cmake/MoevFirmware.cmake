@@ -37,7 +37,8 @@ function(moev_add_system name)
                                          "${generated}/moev_platform.h"
                                          "${generated}/moev_memory.ld")
   target_include_directories(moev_system_${name} PUBLIC "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(moev_system_${name} PUBLIC MoeV::kernels PRIVATE moev_compile_options)
+  target_link_libraries(moev_system_${name} PUBLIC MoeV::kernels MoeV::runtime
+                        PRIVATE moev_compile_options)
   target_link_options(moev_system_${name} INTERFACE "-L${generated}"
                       "-T${CMAKE_CURRENT_SOURCE_DIR}/firmware.ld")
 endfunction()

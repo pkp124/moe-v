@@ -102,7 +102,7 @@ flowchart TB
     tcm --- dram
 ```
 
-The runtime reads the levels from the generated header, cuts each task into blocks that fit half of the core's scratchpad or its share of L2, and fetches one block ahead. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime is told how much fast memory each core has: its scratchpad or its share of L2, taken from the generated header. It cuts each task into blocks that fit half of that, and fetches one block ahead. Cutting is not built yet, so today a task that is larger than a block is refused. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 

@@ -13,7 +13,7 @@ target_compile_options(
             $<$<BOOL:${MOEV_WARNINGS_AS_ERRORS}>:-Werror>)
 
 if(MOEV_SANITIZE)
-  set(sanitizers -fsanitize=address,undefined -fno-sanitize-recover=all)
+  set(sanitizers "-fsanitize=${MOEV_SANITIZE}" -fno-sanitize-recover=all)
   target_compile_options(moev_compile_options INTERFACE ${sanitizers} -fno-omit-frame-pointer)
   target_link_options(moev_compile_options INTERFACE ${sanitizers})
 endif()

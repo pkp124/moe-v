@@ -1,0 +1,15 @@
+#ifndef MOEV_STATUS_H
+#define MOEV_STATUS_H
+
+typedef enum {
+    MOEV_OK = 0,
+    MOEV_ERR_DEPTH,        /* depth is above MOEV_MAX_DEPTH */
+    MOEV_ERR_WEIGHT_RANGE, /* a weight is -128 */
+    MOEV_ERR_SCHEDULE,     /* a value in the run or its schedule is out of range */
+    MOEV_ERR_NO_WORKER,    /* a task that no worker may run */
+    MOEV_ERR_FAST_MEMORY,  /* blocks_ahead + 1 blocks do not fit in a worker's fast memory */
+    MOEV_ERR_BLOCK_SIZE,   /* a task's weights are larger than one block */
+    MOEV_ERR_TASKS,        /* next_task skipped or repeated a task, or gave it to the wrong hart */
+} moev_status;
+
+#endif

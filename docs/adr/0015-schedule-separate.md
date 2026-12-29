@@ -30,17 +30,16 @@ Users should be free to decide how work runs on a system. Scheduling choices, su
 
 The `simulation` section stays. It sets up the simulator and says nothing about scheduling.
 
-**The scheduling choices sit in one struct in the runtime.** How an expert is cut into tasks, and that only weights are copied, stay fixed for now. The exact fields are settled with the first runtime, including how `state` is set up after routing:
+**The scheduling choices sit in one struct in the runtime.** How an expert is cut into tasks, and that only weights are copied, stay fixed for now. [schedule.h](../../include/moev/schedule.h) has the details:
 
 ```c
-typedef struct moev_schedule {
-    uint32_t block_bytes;         /* 0: fast memory / (blocks_ahead + 1) */
-    uint32_t blocks_ahead;        /* blocks fetched before they are needed */
+typedef struct {
+    size_t block_bytes;           /* 0: fast memory / (blocks_ahead + 1) */
+    uint32_t blocks_ahead;        /* tasks claimed and fetched before they are needed */
     enum moev_order order;        /* mixed, largest first, or as listed */
     const uint64_t *expert_harts; /* a mask of allowed harts per expert, or NULL for any */
-
-    /* Hands out the next task for a hart, or NULL when there are none. Replaceable. */
-    const moev_task *(*next_task)(const struct moev_schedule *schedule, void *state, uint32_t hart);
+    moev_next_task_fn next_task;  /* hands out the next task for a hart. NULL: the shared list */
+    void *state;                  /* for next_task */
 } moev_schedule;
 ```
 
@@ -65,7 +64,7 @@ flowchart LR
 - Kernels and the system file never change for a new schedule.
 - Any valid schedule must give the same bits, which is also how to test one.
 - The runtime must refuse a schedule whose blocks don't fit: `blocks_ahead` + 1 blocks have to fit in the core's fast memory. Otherwise a DMA copy could overwrite weights that are still in use.
-- A schedule can still make a run hang. To prevent that, every task needs at least one allowed core, `next_task` must hand out every task exactly once, and every worker must get all its gate and up tasks before any down task. The runtime should check the first, and tests must cover the others.
-- One shared counter only works if any core may run any task. With `expert_harts`, `next_task` needs a list for each group of cores.
+- A schedule can still make a run hang. To prevent that, every task needs at least one allowed core, `next_task` must hand out every task exactly once, and every worker must get all its gate and up tasks before any down task. The runtime checks the first before a run. After a run it reports tasks that were skipped, repeated or given to a hart that may not run them.
+- One shared counter only works if any core may run any task. With `expert_harts`, each task has a flag instead, and each worker walks the list and claims the first free task that it may run.
 - Work passed directly from core to core (pipelining) doesn't fit these fields. If it is needed, start the IR earlier.
 - Some of this will be reworked when the IR arrives. The change should stay inside this one part of the runtime.

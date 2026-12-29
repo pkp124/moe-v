@@ -17,7 +17,14 @@
       "inherits": "base",
       "displayName": "Host, scalar only",
       "description": "Layout and scalar kernel on this machine, with sanitizers",
-      "cacheVariables": { "MOEV_SANITIZE": "ON" }
+      "cacheVariables": { "MOEV_SANITIZE": "address,undefined" }
+    },
+    {
+      "name": "host-tsan",
+      "inherits": "base",
+      "displayName": "Host, thread sanitizer",
+      "description": "Looks for data races in the runtime",
+      "cacheVariables": { "MOEV_SANITIZE": "thread" }
     },
     {
       "name": "qemu",
@@ -43,6 +50,7 @@
   ],
   "buildPresets": [
     { "name": "host", "configurePreset": "host" },
+    { "name": "host-tsan", "configurePreset": "host-tsan" },
     { "name": "qemu", "configurePreset": "qemu" },
     { "name": "qemu-gcc", "configurePreset": "qemu-gcc" },
     { "name": "gem5", "configurePreset": "gem5" }
@@ -55,6 +63,7 @@
       "execution": { "noTestsAction": "error" }
     },
     { "name": "host", "inherits": "base", "configurePreset": "host" },
+    { "name": "host-tsan", "inherits": "base", "configurePreset": "host-tsan" },
     { "name": "qemu", "inherits": "base", "configurePreset": "qemu" },
     { "name": "qemu-gcc", "inherits": "base", "configurePreset": "qemu-gcc" },
     { "name": "gem5", "inherits": "base", "configurePreset": "gem5" }
@@ -66,6 +75,14 @@
         { "type": "configure", "name": "host" },
         { "type": "build", "name": "host" },
         { "type": "test", "name": "host" }
+      ]
+    },
+    {
+      "name": "host-tsan",
+      "steps": [
+        { "type": "configure", "name": "host-tsan" },
+        { "type": "build", "name": "host-tsan" },
+        { "type": "test", "name": "host-tsan" }
       ]
     },
     {

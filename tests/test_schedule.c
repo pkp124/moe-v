@@ -1,0 +1,449 @@
+/* Tests the scheduling runtime with threads in place of harts. */
+#define _POSIX_C_SOURCE 200809L /* posix_memalign */
+#include "moev/schedule.h"
+#include "test_support.h"
+
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <string.h>
+
+enum { EXPERTS = 5, PANELS = 4, TASKS = EXPERTS * 2 * PANELS, MAX_HARTS = 4, BLOCK = 1024 };
+
+static _Alignas(MOEV_WORKSPACE_ALIGN) unsigned char workspace[1 << 16];
+static moev_task tasks[TASKS];
+
+/* What the tasks did. */
+static atomic_uint runs[TASKS];
+static uint32_t results[TASKS]; /* not atomic: only the runtime orders these accesses */
+static atomic_uint tasks_of_hart[MAX_HARTS];
+static const uint64_t *allowed;
+
+/* Down tasks are listed first, so that the runtime has to reorder them. */
+static void make_tasks(void)
+{
+    static const uint32_t tokens[EXPERTS] = {3, 40, 1, 12, 7};
+    for (uint32_t i = 0; i < TASKS; i++) {
+        uint32_t expert = i % EXPERTS;
+        tasks[i] = (moev_task){
+            .expert = expert,
+            .stage = i < TASKS / 2 ? MOEV_DOWN : MOEV_GATE_UP,
+            .tokens = tokens[expert],
+            .weight_bytes = i < TASKS / 2 ? BLOCK / 2 : BLOCK,
+        };
+    }
+}
+
+static void record_task(const moev_task *task, uint32_t hart, void *context)
+{
+    (void) context;
+    CHECK(!allowed || (allowed[task->expert] >> hart & 1), "expert %u on hart %u", task->expert,
+          hart);
+    atomic_fetch_add(&runs[task - tasks], 1);
+    atomic_fetch_add(&tasks_of_hart[hart], 1);
+    if (task->stage == MOEV_DOWN) {
+        for (uint32_t i = 0; i < TASKS; i++) {
+            if (tasks[i].expert == task->expert && tasks[i].stage == MOEV_GATE_UP) {
+                CHECK(results[i] == i + 1, "expert %u is not ready", task->expert);
+            }
+        }
+    } else {
+        sched_yield(); /* lets the other harts get ahead */
+        results[task - tasks] = (uint32_t) (task - tasks) + 1;
+    }
+}
+
+typedef struct {
+    const moev_run *run;
+    uint32_t hart;
+} thread_args;
+
+static void *thread_main(void *p)
+{
+    thread_args *args = p;
+    moev_run_worker(args->run, args->hart);
+    return NULL;
+}
+
+static moev_run make_run(const moev_schedule *schedule, const moev_worker *workers, uint32_t harts)
+{
+    return (moev_run){
+        .schedule = schedule,
+        .tasks = tasks,
+        .num_tasks = TASKS,
+        .num_experts = EXPERTS,
+        .workers = workers,
+        .num_workers = harts,
+        .run_task = record_task,
+    };
+}
+
+/* Runs with one thread per hart, and returns what moev_run_finish() says. */
+static moev_status run_threads(moev_run *run)
+{
+    pthread_t threads[MAX_HARTS];
+    thread_args args[MAX_HARTS];
+
+    /* Exactly the size asked for, so that the address sanitizer sees any overrun. */
+    void *workspace_exact;
+    CHECK(posix_memalign(
+              &workspace_exact, MOEV_WORKSPACE_ALIGN,
+              moev_run_workspace_bytes(run->num_tasks, run->num_experts, run->num_workers)) == 0,
+          "out of memory");
+    moev_status status = moev_run_init(run, workspace_exact);
+    CHECK(status == MOEV_OK, "init returned %d", (int) status);
+
+    for (uint32_t h = 0; h < run->num_workers; h++) {
+        args[h] = (thread_args){.run = run, .hart = h};
+        CHECK(pthread_create(&threads[h], NULL, thread_main, &args[h]) == 0, "thread %u", h);
+    }
+    for (uint32_t h = 0; h < run->num_workers; h++) {
+        CHECK(pthread_join(threads[h], NULL) == 0, "thread %u", h);
+    }
+    status = moev_run_finish(run);
+    free(workspace_exact);
+    return status;
+}
+
+static moev_status run_all(const moev_schedule *schedule, uint32_t harts)
+{
+    moev_worker workers[MAX_HARTS];
+    for (uint32_t h = 0; h < harts; h++) {
+        workers[h] = (moev_worker){.fast_bytes = 8 * BLOCK, .fetch = moev_fetch_to_cache};
+    }
+    memset(runs, 0, sizeof runs);
+    memset(results, 0, sizeof results);
+    memset(tasks_of_hart, 0, sizeof tasks_of_hart);
+
+    moev_run run = make_run(schedule, workers, harts);
+    return run_threads(&run);
+}
+
+static void check_every_task_ran_once(const moev_schedule *schedule, uint32_t harts)
+{
+    moev_status status = run_all(schedule, harts);
+    CHECK(status == MOEV_OK, "finish returned %d", (int) status);
+    for (uint32_t i = 0; i < TASKS; i++) {
+        CHECK(runs[i] == 1, "task %u ran %u times", i, runs[i]);
+    }
+}
+
+/* Every order and number of blocks ahead, with and without limits on harts. */
+static void test_exactly_once(void)
+{
+    /* Masks that overlap in part, so no two harts share the same tasks. */
+    static const uint64_t masks[MAX_HARTS][EXPERTS] = {
+        {1, 1, 1, 1, 1}, {1, 2, 3, 1, 2}, {1, 6, 5, 3, 7}, {8, 6, 9, 3, 15}};
+
+    for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
+        for (uint32_t i = 0; i < 3 * 4 * 2; i++) {
+            moev_schedule schedule = {
+                .order = (enum moev_order)(i % 3),
+                .blocks_ahead = i / 3 % 4,
+                .expert_harts = i / 12 ? masks[harts - 1] : NULL,
+            };
+            allowed = schedule.expert_harts;
+            check_every_task_ran_once(&schedule, harts);
+        }
+    }
+    allowed = NULL;
+    check_every_task_ran_once(&moev_default_schedule, MAX_HARTS);
+}
+
+/* Thousands of tasks that take no time, so that harts often reach for the same
+ * one at the same moment. */
+enum { SMALL_TASKS = 20000 };
+static atomic_uint small_runs[SMALL_TASKS];
+
+static void count_task(const moev_task *task, uint32_t hart, void *context)
+{
+    (void) hart;
+    atomic_fetch_add_explicit(&small_runs[task - (const moev_task *) context], 1,
+                              memory_order_relaxed);
+}
+
+static void test_many_small_tasks(void)
+{
+    static moev_task small[SMALL_TASKS];
+    static const uint64_t any_hart[EXPERTS] = {~0ull, ~0ull, ~0ull, ~0ull, ~0ull};
+
+    for (uint32_t i = 0; i < SMALL_TASKS; i++) {
+        small[i] = (moev_task){.expert = i % EXPERTS, .stage = i % 2 ? MOEV_DOWN : MOEV_GATE_UP};
+    }
+    for (int limited = 0; limited < 2; limited++) {
+        /* With a mask per expert, harts claim tasks through a flag per task. */
+        moev_schedule schedule = {.blocks_ahead = 1, .expert_harts = limited ? any_hart : NULL};
+        moev_worker workers[MAX_HARTS] = {{0}};
+        moev_run run = make_run(&schedule, workers, MAX_HARTS);
+        run.tasks = small;
+        run.num_tasks = SMALL_TASKS;
+        run.run_task = count_task;
+        run.context = small;
+        memset(small_runs, 0, sizeof small_runs);
+
+        moev_status status = run_threads(&run);
+        for (uint32_t i = 0; i < SMALL_TASKS; i++) {
+            CHECK(small_runs[i] == 1, "small task %u ran %u times", i, small_runs[i]);
+        }
+        CHECK(status == MOEV_OK, "finish returned %d", (int) status);
+    }
+}
+
+/* A second schedule: task i always goes to hart i % harts. */
+typedef struct {
+    uint32_t next[MAX_HARTS];
+} equal_split;
+
+static const moev_task *next_equal_split(const moev_run *run, void *state, uint32_t hart)
+{
+    uint32_t i = ((equal_split *) state)->next[hart]++ * run->num_workers + hart;
+    return i < run->num_tasks ? run->list[i] : NULL;
+}
+
+static void test_custom_next_task(void)
+{
+    for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
+        equal_split state = {{0}};
+        moev_schedule schedule = {
+            .blocks_ahead = 1, .next_task = next_equal_split, .state = &state};
+        check_every_task_ran_once(&schedule, harts);
+        for (uint32_t h = 0; h < harts; h++) {
+            uint32_t share = (TASKS - h + harts - 1) / harts;
+            CHECK(tasks_of_hart[h] == share, "hart %u ran %u tasks, not %u", h, tasks_of_hart[h],
+                  share);
+        }
+    }
+}
+
+/* Schedules that break the rules of next_task in ways that do not hang. */
+static const moev_task *next_repeats(const moev_run *run, void *state, uint32_t hart)
+{
+    static const moev_task *last;
+    bool *repeated = state;
+    if (last && !*repeated) {
+        *repeated = true;
+        return last;
+    }
+    return last = moev_next_shared(run, NULL, hart);
+}
+
+static const moev_task *next_skips_last(const moev_run *run, void *state, uint32_t hart)
+{
+    const moev_task *task = moev_next_shared(run, state, hart);
+    return task == run->list[TASKS - 1] ? NULL : task;
+}
+
+static const moev_task *next_ignores_harts(const moev_run *run, void *state, uint32_t hart)
+{
+    uint32_t *next = state;
+    (void) hart;
+    return *next < run->num_tasks ? run->list[(*next)++] : NULL;
+}
+
+static void test_broken_next_task(void)
+{
+    bool repeated = false;
+    uint32_t next = 0;
+    static const uint64_t only_hart_1[EXPERTS] = {3, 3, 2, 3, 3};
+
+    moev_schedule schedule = {.next_task = next_repeats, .state = &repeated};
+    CHECK(run_all(&schedule, 1) == MOEV_ERR_TASKS, "a repeated task was accepted");
+    for (uint32_t i = 0; i < TASKS; i++) {
+        CHECK(runs[i] == 1, "task %u ran %u times", i, runs[i]);
+    }
+
+    schedule = (moev_schedule){.next_task = next_skips_last};
+    CHECK(run_all(&schedule, 1) == MOEV_ERR_TASKS, "a skipped task was accepted");
+
+    /* Hart 1 has nothing to do, because hart 0 runs alone first. */
+    schedule = (moev_schedule){
+        .next_task = next_ignores_harts, .state = &next, .expert_harts = only_hart_1};
+    moev_worker workers[2] = {{.fast_bytes = BLOCK}, {.fast_bytes = BLOCK}};
+    moev_run run = make_run(&schedule, workers, 2);
+    memset(results, 0, sizeof results);
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+    moev_run_worker(&run, 0);
+    CHECK(moev_run_finish(&run) == MOEV_ERR_TASKS, "a task on the wrong hart was accepted");
+}
+
+/* Writes c<i>, f<i> and r<i> when place i of the list is claimed, fetched, run. */
+static char events[TASKS * 16];
+static const moev_run *logged_run;
+
+static void log_event(char what, uint32_t place)
+{
+    char text[16];
+    snprintf(text, sizeof text, "%c%u ", what, place);
+    strcat(events, text);
+}
+
+static uint32_t place_of(const moev_task *task)
+{
+    uint32_t i = 0;
+    while (logged_run->list[i] != task) {
+        i++;
+    }
+    return i;
+}
+
+static const moev_task *next_logged(const moev_run *run, void *state, uint32_t hart)
+{
+    const moev_task *task = moev_next_shared(run, state, hart);
+    if (task) {
+        log_event('c', place_of(task));
+    }
+    return task;
+}
+
+static void fetch_logged(const void *weights, size_t bytes)
+{
+    const moev_task *task = &tasks[(const unsigned char *) weights - workspace];
+    CHECK(bytes == task->weight_bytes, "fetched %zu bytes", bytes);
+    log_event('f', place_of(task));
+}
+
+static void run_logged(const moev_task *task, uint32_t hart, void *context)
+{
+    (void) hart;
+    (void) context;
+    log_event('r', place_of(task));
+}
+
+static void test_claims_ahead(void)
+{
+    static const char *const expected[] = {
+        "c0 r0 c1 r1 c2 r2 c3 r3 ",          "c0 c1 f1 r0 c2 f2 r1 c3 f3 r2 r3 ",
+        "c0 c1 f1 c2 f2 r0 c3 f3 r1 r2 r3 ", "c0 c1 f1 c2 f2 c3 f3 r0 r1 r2 r3 ",
+        "c0 c1 f1 c2 f2 c3 f3 r0 r1 r2 r3 ",
+    };
+    moev_worker worker = {.fast_bytes = 8 * BLOCK, .fetch = fetch_logged};
+
+    for (uint32_t i = 0; i < TASKS; i++) {
+        tasks[i].weights = workspace + i; /* only tells the tasks apart */
+    }
+    for (uint32_t ahead = 0; ahead < 5; ahead++) {
+        moev_schedule schedule = {.blocks_ahead = ahead, .next_task = next_logged};
+        moev_run run = make_run(&schedule, &worker, 1);
+        run.num_tasks = 4;
+        run.run_task = run_logged;
+        CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+
+        events[0] = '\0';
+        logged_run = &run;
+        moev_run_worker(&run, 0);
+        CHECK(strcmp(events, expected[ahead]) == 0, "%u ahead: %s", ahead, events);
+    }
+    make_tasks();
+}
+
+static void test_order(void)
+{
+    /* Work for each task. The last two are down tasks. */
+    static const uint32_t work[] = {3, 9, 1, 7, 5, 3, 2, 8};
+    static const uint32_t expected[3][8] = {
+        [MOEV_ORDER_MIXED] = {1, 2, 3, 5, 4, 0, 7, 6},
+        [MOEV_ORDER_LARGEST_FIRST] = {1, 3, 4, 0, 5, 2, 7, 6},
+        [MOEV_ORDER_AS_LISTED] = {0, 1, 2, 3, 4, 5, 6, 7},
+    };
+    moev_task list[8];
+    moev_worker worker = {.fast_bytes = BLOCK};
+
+    for (uint32_t i = 0; i < 8; i++) {
+        list[i] = (moev_task){
+            .stage = i < 6 ? MOEV_GATE_UP : MOEV_DOWN, .tokens = work[i], .weight_bytes = 1};
+    }
+    for (int order = 0; order < 3; order++) {
+        moev_schedule schedule = {.order = (enum moev_order) order};
+        moev_run run = make_run(&schedule, &worker, 1);
+        run.tasks = list;
+        run.num_tasks = 8;
+        CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+        for (uint32_t i = 0; i < 8; i++) {
+            CHECK(run.list[i] == &list[expected[order][i]], "order %d, place %u has task %td",
+                  order, i, run.list[i] - list);
+        }
+    }
+}
+
+static moev_status try_init(moev_schedule schedule, size_t fast_bytes_1)
+{
+    moev_worker workers[2] = {{.fast_bytes = 8 * BLOCK}, {.fast_bytes = fast_bytes_1}};
+    moev_run run = make_run(&schedule, workers, 2);
+    return moev_run_init(&run, workspace);
+}
+
+static void test_refusals(void)
+{
+    static const uint64_t nobody_for_expert_3[EXPERTS] = {3, 3, 3, 4, 3}; /* there is no hart 2 */
+    static const uint64_t only_hart_0[EXPERTS] = {1, 1, 1, 1, 1};
+    moev_schedule one_ahead = {.blocks_ahead = 1};
+    moev_schedule fixed_block = {.blocks_ahead = 1, .block_bytes = 2 * BLOCK};
+
+    CHECK(try_init((moev_schedule){.expert_harts = nobody_for_expert_3}, BLOCK) ==
+              MOEV_ERR_NO_WORKER,
+          "a task without a hart was accepted");
+
+    /* The largest schedule that fits, then one byte less memory. */
+    CHECK(try_init(one_ahead, 2 * BLOCK) == MOEV_OK, "fits exactly");
+    CHECK(try_init(one_ahead, 2 * BLOCK - 1) == MOEV_ERR_BLOCK_SIZE, "weights exceed a block");
+    CHECK(try_init(fixed_block, 4 * BLOCK) == MOEV_OK, "fits exactly");
+    CHECK(try_init(fixed_block, 4 * BLOCK - 1) == MOEV_ERR_FAST_MEMORY, "blocks do not fit");
+    CHECK(try_init((moev_schedule){.block_bytes = SIZE_MAX, .blocks_ahead = 1}, BLOCK) ==
+              MOEV_ERR_FAST_MEMORY,
+          "huge blocks");
+    CHECK(try_init((moev_schedule){.block_bytes = BLOCK - 1}, BLOCK) == MOEV_ERR_BLOCK_SIZE,
+          "weights exceed a block");
+
+    /* Weights only have to fit on harts that may run the task. */
+    CHECK(try_init((moev_schedule){.expert_harts = only_hart_0}, 1) == MOEV_OK, "hart 1 is idle");
+
+    CHECK(try_init((moev_schedule){.blocks_ahead = MOEV_MAX_BLOCKS_AHEAD + 1}, BLOCK) ==
+              MOEV_ERR_SCHEDULE,
+          "too many blocks ahead");
+    CHECK(try_init((moev_schedule){.order = (enum moev_order) 3}, BLOCK) == MOEV_ERR_SCHEDULE,
+          "unknown order");
+
+    moev_worker workers[MOEV_MAX_WORKERS + 1];
+    for (uint32_t h = 0; h <= MOEV_MAX_WORKERS; h++) {
+        workers[h] = (moev_worker){.fast_bytes = BLOCK};
+    }
+    moev_schedule schedule = {0};
+    moev_run run = make_run(&schedule, workers, MOEV_MAX_WORKERS);
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "64 workers");
+    CHECK(moev_run_init(&run, workspace + 8) == MOEV_ERR_SCHEDULE, "workspace is not aligned");
+    run.num_workers++;
+    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "65 workers");
+    run.num_workers = 0;
+    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "no workers");
+    run.num_workers = 1;
+    run.num_experts = EXPERTS - 1;
+    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "unknown expert");
+}
+
+static void test_no_tasks(void)
+{
+    moev_worker worker = {.fast_bytes = BLOCK};
+    moev_run run = make_run(&moev_default_schedule, &worker, 1);
+    run.num_tasks = 0;
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+    moev_run_worker(&run, 0);
+    CHECK(moev_run_finish(&run) == MOEV_OK, "finish");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1) {
+        check_vlen(argv[1]);
+    }
+    make_tasks();
+    test_order();
+    test_claims_ahead();
+    test_refusals();
+    test_no_tasks();
+    test_exactly_once();
+    test_many_small_tasks();
+    test_custom_next_task();
+    test_broken_next_task();
+    return EXIT_SUCCESS;
+}
