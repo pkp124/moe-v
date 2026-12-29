@@ -1,12 +1,12 @@
 # Architecture decision records
 
-Each record covers one decision: its context, the choice and what follows from it. To change an accepted decision, add a new record that replaces it.
+Each record covers one decision. It gives the context, compares the options that could work, states the choice and why it was made, and lists what follows from it. Numbers say whether they were measured or modelled. To change an accepted decision, add a new record that replaces it.
 
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-target-cores.md) | Target VLEN 256 and 1024 cores, RVV only | Accepted |
 | [0002](0002-shared-weight-layout.md) | One copy of the weights in 64-wide panels | Accepted |
-| [0003](0003-shared-task-queue.md) | Pinned workers and one shared task queue | Accepted |
+| [0003](0003-shared-task-queue.md) | Pinned workers and one shared task queue | Replaced by 0013 |
 | [0004](0004-bare-metal-gem5-qemu.md) | Run bare metal on gem5, with QEMU for quick checks | Accepted |
 | [0005](0005-kernel-interface.md) | Small kernel interface, handwritten RVV first | Accepted |
 | [0006](0006-models.md) | A synthetic model first, then OLMoE-1B-7B | Accepted |
@@ -16,3 +16,6 @@ Each record covers one decision: its context, the choice and what follows from i
 | [0010](0010-first-system.md) | Start with one core, then one of each VLEN | Accepted |
 | [0011](0011-dma.md) | Non-coherent DMA engines and one system address map | Accepted |
 | [0012](0012-ids.md) | Explicit processor, core and memory ids | Accepted |
+| [0013](0013-scheduling.md) | Claim tasks in order from one shared list | Accepted |
+| [0014](0014-tiling-and-transfers.md) | Tile experts by weight block, and fetch one block ahead | Accepted |
+| [0015](0015-schedule-separate.md) | Keep schedules out of the system file | Accepted |

@@ -6,6 +6,17 @@
 
 The hardware platform must be built from a description file, and must grow from one or two cores to many. riscv already builds gem5 clusters from YAML, but with fixed cache latencies, one DRAM type, and no L3.
 
+## Options
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Extend riscv's YAML** | gem5 clusters are already built from it | Existing files need a small conversion |
+| A new format in MoeV | A clean start | Two descriptions of the same platform to keep in step |
+| gem5 Python files | Nothing to build | Firmware and QEMU can't read them |
+| Devicetree | A standard that Linux and QEMU know | Has no place for simulator settings or latencies, and is harder to write by hand |
+
+**Why:** one file must drive the simulator, the firmware and the memory map. Only the YAML can do that without a second description.
+
 ## Decision
 
 Extend that YAML and generate everything from it, instead of starting a new format.
@@ -29,7 +40,7 @@ simulation:
   gem5: { cpu: MinorCPU, clock: 1GHz }
 ```
 
-Latencies are in cycles. Hardware and simulator settings stay in separate sections. [ADR 0011](0011-dma.md) adds addresses and DMA engines, and [ADR 0012](0012-ids.md) adds ids.
+Latencies are in cycles. Hardware and simulator settings stay in separate sections. Scheduling choices never go in this file ([ADR 0015](0015-schedule-separate.md)). [ADR 0011](0011-dma.md) adds addresses and DMA engines, and [ADR 0012](0012-ids.md) adds ids.
 
 ### Generated header
 
@@ -65,11 +76,6 @@ extern const moev_mem_level  moev_levels[MOEV_NUM_LEVELS];
 ```
 
 The `extern` tables live in a generated `moev_platform.c`. At start-up, each hart checks that `vlenb * 8` equals its class's `vlen_bits`, and stops with an error if not.
-
-## Alternatives
-
-- **A new format in MoeV:** a clean start, but two descriptions of the same platform to keep in step.
-- **gem5 Python files:** nothing to build, but the firmware and QEMU can't read them.
 
 ## Consequences
 

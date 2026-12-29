@@ -6,6 +6,16 @@
 
 Work should start with one or two cores and scale later. Mixing VLENs needs at least two.
 
+## Options
+
+| Option | For | Against |
+| --- | --- | --- |
+| **One core, then 1 + 1, then more** | Each stage adds one new problem | Scaling problems show late |
+| Start with 1 + 1 | One stage fewer | Kernel and sharing bugs appear together |
+| Start with 8 + 8, like the K3 | Realistic from the start | Slow to simulate, hard to debug |
+
+**Why:** a failure at any stage points at what that stage added.
+
 ## Decision
 
 ```mermaid

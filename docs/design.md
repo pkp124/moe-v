@@ -14,6 +14,7 @@ flowchart LR
     gen --> ld["Linker memory map"]
     gen --> qemu["QEMU options,<br/>one process per VLEN"]
     hdr --> rt["MoeV runtime"]
+    sch["Schedule<br/>struct + next_task"] --> rt
     ld --> fw["Bare-metal firmware"]
     rt --> fw
     k["Kernels, one variant per VLEN"] --> fw
@@ -21,6 +22,8 @@ flowchart LR
 ```
 
 The runtime and kernels know nothing about gem5. They see only the generated header.
+
+The system description holds hardware only. Scheduling choices sit in the schedule, which can be replaced without touching kernels or the system file, and never changes results. See [ADR 0015](adr/0015-schedule-separate.md).
 
 ## Concepts
 
@@ -30,14 +33,15 @@ The runtime and kernels know nothing about gem5. They see only the generated hea
 | Worker | One thread pinned to one core | Never changes core |
 | Panel tensor | Weights stored in panels of 64 columns | The layout never names a VLEN |
 | Kernel | One name, with a variant per core class | Same inputs give the same output bits |
-| Task | An expert plus a range of tokens or panels | No vector register survives past its end |
+| Schedule | Order of tasks, allowed cores, block size, blocks fetched ahead | Changes speed, never results |
+| Task | One panel of an expert's weights, applied to all its tokens | No vector register survives past its end |
 
 ## Running one MoE layer
 
 ```mermaid
 flowchart TB
-    r["1. Route<br/>choose the active experts for each token"] --> g["2. Group and split<br/>tokens per expert, cut into tasks"]
-    g --> q[["3. Shared queue<br/>largest task first"]]
+    r["1. Route<br/>choose the active experts for each token"] --> g["2. Cut each active expert<br/>into weight panels: one task per panel"]
+    g --> q[["3. Shared list<br/>gate and up tasks, then down tasks"]]
     q --> n["Narrow workers<br/>VLEN 256"]
     q --> w["Wide workers<br/>VLEN 1024"]
     n --> m["4. Merge<br/>in expert order"]
@@ -46,30 +50,26 @@ flowchart TB
     d -.-> w
 ```
 
-Workers pull tasks, so a slower core simply takes fewer:
+This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. Each worker claims one task ahead, so the weights arrive while it computes:
 
 ```mermaid
 sequenceDiagram
-    participant Q as Shared queue
-    participant N as Narrow worker
-    participant W as Wide worker
-    participant M as Merge
-    N->>Q: take task
-    Q-->>N: expert 3, tokens 0-15
-    W->>Q: take task
-    Q-->>W: expert 3, tokens 16-31
-    W->>M: result in its own buffer
-    W->>Q: take task
-    Q-->>W: expert 7, tokens 0-15
-    N->>M: result in its own buffer
-    W->>M: result in its own buffer
-    Note over M: starts when every task is done
+    participant L as Shared list
+    participant W as Worker
+    participant F as Scratchpad or L2
+    W->>L: claim task B
+    W->>F: fetch the weights of B
+    W->>W: compute task A
+    W->>L: claim task C
+    W->>F: fetch the weights of C
+    W->>W: compute task B
 ```
 
-- **Prompt processing** is limited by compute. Split large experts by token range and use every core.
-- **Generating one token** is limited by memory bandwidth. Split the active experts by panel, and add cores only until bandwidth is full.
+- **Prompt processing** is limited by compute, so an even spread of work matters most.
+- **Generating one token** is limited by memory bandwidth, so fetching ahead matters most.
+- Both use the same tasks: one panel of weights, applied to all tokens of that expert. Every weight is read from DRAM once.
 
-Each result goes to its own buffer and is added in expert order, so floating-point results don't depend on which core finished first.
+Tasks write separate columns, and expert results are added in expert order, so floating-point results don't depend on which core finished first. See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
 
 ## Weight layout
 
@@ -90,19 +90,19 @@ A single int8 layout works without waste while the largest VLEN is at most 4 tim
 ```mermaid
 flowchart TB
     subgraph narrow["Narrow core, VLEN 256"]
-        nl1["L1: one panel block"] --- nl2["L2: panels of one task"]
+        nl1["L1: tokens and their sums"] --- nl2["L2: current and next block"]
     end
     subgraph wide["Wide core, VLEN 1024"]
-        wl1["L1: one panel block"] --- wl2["L2: panels of one task"]
-        tcm["Scratchpad: next panels<br/>(later step)"]
+        wl1["L1: tokens and their sums"] --- wl2["L2: current and next block"]
+        tcm["Scratchpad: current and next block<br/>(later step)"]
     end
-    nl2 --- l3["Shared L3, optional: experts in use"]
+    nl2 --- l3["Shared L3, optional: inputs and results"]
     wl2 --- l3
     l3 --- dram[("DRAM: all weights")]
     tcm --- dram
 ```
 
-The runtime reads the levels from the generated header and sizes tasks to fit. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime reads the levels from the generated header, cuts each task into blocks that fit half of the core's scratchpad or its share of L2, and fetches one block ahead. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 
@@ -119,7 +119,7 @@ flowchart LR
 | --- | --- |
 | 1 | Kernel output matches scalar code exactly on QEMU and gem5, including odd sizes |
 | 2 | The synthetic model gives the same bits with one core, one class and both classes |
-| 3 | The shared queue beats an equal split and stays within 15% of the ideal time |
+| 3 | The shared list beats an equal split and stays within 15% of the ideal time, with 128 tokens and weights fetched one block ahead |
 | 4 | Next-token choices match a reference run of the same quantized model |
 
 ## Known limits

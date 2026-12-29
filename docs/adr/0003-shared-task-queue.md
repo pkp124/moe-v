@@ -1,6 +1,6 @@
 # 0003. Pinned workers and one shared task queue
 
-**Status:** Accepted, 2026-12-29
+**Status:** Accepted, 2026-12-29. Replaced by [ADR 0013](0013-scheduling.md), which compares more options.
 
 ## Context
 

@@ -6,6 +6,18 @@
 
 Mainline Linux leaves a core offline if its VLEN differs from the first core's ([smpboot.c](https://github.com/torvalds/linux/blob/master/arch/riscv/kernel/smpboot.c)). QEMU is fast but gives every core in a process the same VLEN, and it has no timing. gem5 supports a VLEN per core and models timing, but it is slow.
 
+## Options
+
+| Option | Mixed VLEN in one system | Timing | Speed |
+| --- | --- | --- | --- |
+| **gem5, bare metal** | Yes | Yes | 0.3 to 0.6 million instructions per second |
+| gem5, Linux | No, mainline Linux leaves the second VLEN offline | Yes | Slower, because Linux must boot first |
+| QEMU | No, one VLEN per process | No | Seconds per test |
+| Spike or Renode, which riscv also supports | Not tried | No | Fast enough for tests |
+| SpacemiT K3 board | Yes, with the vendor's kernel | Real | Real, but the hardware can't be changed |
+
+**Why:** only gem5 without an operating system gives mixed VLENs, timing and a configurable system together. QEMU is added because gem5 is too slow for every test.
+
 ## Decision
 
 Run bare metal on gem5 for mixed-VLEN and timing work. Use QEMU for correctness, with one process per VLEN sharing memory.
