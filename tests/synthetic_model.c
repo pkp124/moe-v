@@ -191,7 +191,7 @@ moev_status model_generate(model_run *run, uint32_t hart)
             choose_next(run->result, first + tokens - 1);
         }
     }
-    run->barrier(run->barrier_context);
+    run->barrier(run->barrier_context); /* so that every hart may read the result */
     return MOEV_OK;
 }
 

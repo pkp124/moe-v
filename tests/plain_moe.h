@@ -1,5 +1,5 @@
-/* A plain version of the MoE layer to compare with, with no panels, kernels,
- * tasks or C library. */
+/* A plain version of the MoE layer to compare with. It reads the weights from
+ * their panels one at a time, and uses no kernels, tasks or C library. */
 #ifndef MOEV_PLAIN_MOE_H
 #define MOEV_PLAIN_MOE_H
 

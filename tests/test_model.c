@@ -125,7 +125,7 @@ static void test_model_is_varied(const model_result *r)
     printf("\n");
     CHECK(different >= 3, "only %u different tokens were chosen", different);
 
-    /* An expert that is taken away changes the result, so it was used. */
+    /* Replacing an expert by the next one changes the result, so it was used. */
     static model_result other;
     for (uint32_t l = 0; l < MODEL_LAYERS; l++) {
         moev_expert *experts = (moev_expert *) model_layer(l)->experts;
