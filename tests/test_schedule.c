@@ -419,6 +419,11 @@ static void test_refusals(void)
     run.num_workers = 1;
     run.num_experts = EXPERTS - 1;
     CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "unknown expert");
+    run.num_experts = EXPERTS;
+    tasks[TASKS - 1].stage = (enum moev_stage) 2;
+    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "unknown stage");
+    make_tasks();
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "valid again");
 }
 
 static void test_no_tasks(void)

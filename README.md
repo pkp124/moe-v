@@ -87,9 +87,16 @@ moev_run run = {
     .workers = workers, .num_workers = num_workers, /* fast memory of each core */
     .run_task = run_task,
 };
-moev_run_init(&run, workspace);     /* one core: checks the schedule, orders the tasks */
-moev_run_worker(&run, core);        /* every core */
-moev_status s = moev_run_finish(&run); /* one core, once all workers are done */
+/* One core: checks the schedule and orders the tasks. */
+if (moev_run_init(&run, workspace) != MOEV_OK) {
+    return; /* this schedule can't run on these cores */
+}
+
+/* Every core. */
+moev_run_worker(&run, core);
+
+/* One core, once all workers are done: did every task run once? */
+moev_status status = moev_run_finish(&run);
 ```
 
 To schedule differently, fill in your own `moev_schedule`: the order of tasks, how

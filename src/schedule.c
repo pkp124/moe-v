@@ -147,8 +147,8 @@ static moev_status check(const moev_run *run)
 size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32_t num_workers)
 {
     /* The list is there twice, because mixed order is not made in place. */
-    return sizeof(struct moev_run_state) + num_workers * sizeof(cursor) +
-           2 * num_tasks * sizeof(moev_task *) +
+    return sizeof(struct moev_run_state) + (size_t) num_workers * sizeof(cursor) +
+           (size_t) num_tasks * 2 * sizeof(moev_task *) +
            ((size_t) num_experts + num_tasks) * sizeof(atomic_uint);
 }
 

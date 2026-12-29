@@ -230,11 +230,12 @@ int hart_main(uint32_t hart)
     static const moev_schedule equal_split = {
         .blocks_ahead = 1, .next_task = next_equal_split, .state = positions};
 
+    int failed = 0;
     if (hart == 0 && !prepare()) {
         print_text("the weights could not be packed\n");
-        return 1;
+        failed = 1; /* and carry on, because the other harts wait at the barrier */
     }
-    int failed = check(hart, "default schedule", &moev_default_schedule);
+    failed |= check(hart, "default schedule", &moev_default_schedule);
     failed |= check(hart, "largest first, nothing ahead", &nothing_ahead);
     failed |= check(hart, "expert 1 on the last hart", &with_harts);
     failed |= check(hart, "equal split", &equal_split);
