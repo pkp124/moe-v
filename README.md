@@ -46,10 +46,12 @@ QEMU shows that results are correct. It says nothing about speed.
 ### Timing on gem5
 
 The `gem5` preset also needs `lld`, Python 3 and a `gem5.opt` built for RISC-V,
-version 26.0 or later. Building gem5 takes about an hour.
+version 26.0 or later. `tools/build_gem5.sh` builds the version that CI uses, in
+about an hour.
 
 ```sh
-cmake --preset gem5 -DMOEV_GEM5=/path/to/gem5.opt
+tools/build_gem5.sh ~/gem5
+cmake --preset gem5 -DMOEV_GEM5="$HOME/gem5/gem5.opt"
 cmake --build --preset gem5
 ctest --preset gem5 --verbose
 ```
@@ -134,4 +136,5 @@ target, x86 included. If a value overflows, the status says so. The tests check 
 | `systems/` | System descriptions, from one core to two of each VLEN |
 | `firmware/` | Start-up code and the firmware that checks the kernels, the runtime, the layer and the model, and times the kernels |
 | `cmake/` | Toolchain files and the functions that register tests |
+| `tools/` | The script that builds gem5 |
 | `tests/` | Test programs for Linux, run by CTest, and the synthetic model |
