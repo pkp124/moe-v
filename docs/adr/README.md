@@ -15,4 +15,4 @@ Each record covers one decision: its context, the choice and what follows from i
 | [0009](0009-memory-levels.md) | Caches first, scratchpads later | Accepted |
 | [0010](0010-first-system.md) | Start with one core, then one of each VLEN | Accepted |
 | [0011](0011-dma.md) | Non-coherent DMA engines and one system address map | Accepted |
-| [0012](0012-ids.md) | Explicit processor, core and memory ids | Proposed |
+| [0012](0012-ids.md) | Explicit processor, core and memory ids | Accepted on merge |
