@@ -1,6 +1,6 @@
 # 0016. On caches, kernels fetch weights a few rows ahead
 
-**Status:** Proposed. Replaces one part of [ADR 0014](0014-tiling-and-transfers.md): prefetching one block ahead into L2. Tasks of one weight panel, and fetching one block ahead by DMA, stay as they are.
+**Status:** Accepted, 2026-12-29. Replaces one part of [ADR 0014](0014-tiling-and-transfers.md): prefetching one block ahead into L2. Tasks of one weight panel, and fetching one block ahead by DMA, stay as they are.
 
 ## Context
 
