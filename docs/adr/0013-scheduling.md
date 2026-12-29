@@ -20,7 +20,7 @@
 | Work stealing | Each worker has its own queue and takes from another's when it is empty | Cilk, many task libraries |
 | A list per processor | A shared list for each processor. An empty one takes from the other | Systems with memory attached to each processor |
 
-Time for one OLMoE layer on 8 narrow and 8 wide cores, where 1.00 is the best possible. These are model results, and differences below about 0.03 mean nothing:
+Time for one OLMoE layer on 8 narrow and 8 wide cores, where 1.00 is the best possible. These are model results, and differences below about 0.03 mean nothing. They assumed more DRAM bandwidth than the simulated system has. With the measured bandwidth the shared list in mixed order is still among the fastest ([new results](../studies/scheduling/results-model.txt)):
 
 | Option | 1 token | 32 tokens | 128 tokens | 128 tokens, wide cores 3.8x as fast |
 | --- | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ flowchart LR
 ```
 
 - **Mixed order** alternates tasks that have many tokens with tasks that have few. Tasks with many tokens keep cores busy, and tasks with few keep DRAM busy, so running both at once uses the two together. Largest first, as in ADR 0003, does one and then the other.
-- Each worker claims one task ahead, so its data can arrive in time. A claimed task is never taken back.
+- A worker that fetches by DMA claims one task ahead, so its data can arrive in time. On caches it claims none ahead ([ADR 0016](0016-kernels-prefetch.md)). A claimed task is never taken back.
 - A down task waits until its expert's gate and up tasks are done, tracked by one counter for each expert. Every task waits only for tasks earlier in the list, and workers run theirs in list order, so they can't block each other forever.
 - Handing out tasks stays behind one function, `next_task`, so another method can be tried without touching tasks or kernels.
 

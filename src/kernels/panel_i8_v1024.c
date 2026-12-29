@@ -3,6 +3,7 @@
  * weights. */
 #include "kernels/panel_i8.h"
 #include "moev/panels.h"
+#include "prefetch.h"
 
 #include <riscv_vector.h>
 
