@@ -13,6 +13,7 @@ memory	1	8	32	128	512
 caches only	1.75	1.79	2.03	2.25	1.33
 stride prefetch	1.04	1.00	1.02	1.15	1.03
 kernel prefetch	1.00	1.00	1.01	1.19	1.18
+kernel, L1 blocks	1.00	1.00	1.01	1.15	1.11
 dma ahead 0	1.04	1.00	1.02	1.13	1.02
 dma ahead 1	1.01	1.00	1.01	1.02	1.01
 dma ahead 2	1.01	1.00	1.00	1.02	1.01

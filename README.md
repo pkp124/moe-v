@@ -90,7 +90,7 @@ moev_run run = {
     .schedule = &moev_default_schedule,
     .tasks = tasks, .num_tasks = num_tasks, .num_experts = num_experts,
     .workers = workers, .num_workers = num_workers, /* fast memory of each core */
-    .run_task = run_task,
+    .run_block = run_block, /* one task, or a part of it */
 };
 /* One core: checks the schedule and orders the tasks. */
 if (moev_run_init(&run, workspace) != MOEV_OK) {
@@ -104,8 +104,11 @@ moev_run_worker(&run, core);
 moev_status status = moev_run_finish(&run);
 ```
 
-To schedule differently, fill in your own `moev_schedule`: the order of tasks, how
-many to fetch ahead, which cores may run which expert, or a `next_task` function of
+A task whose weights are larger than a block is cut into several. Its blocks run in
+order on one core.
+
+To schedule differently, fill in your own `moev_schedule`: the order of tasks, the
+size of blocks, how many to fetch ahead, which cores may run which expert, or a `next_task` function of
 your own. [firmware/schedule_check.c](firmware/schedule_check.c) shows both. See
 [ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change.
 

@@ -105,6 +105,31 @@ static void alternate(const moev_task **dst, const moev_task *const *sorted, siz
     }
 }
 
+/* The largest block that a hart may use. */
+static size_t block_limit(const moev_run *run, uint32_t hart)
+{
+    const moev_schedule *schedule = run->schedule;
+    return schedule->block_bytes ? schedule->block_bytes
+                                 : run->workers[hart].fast_bytes / (schedule->blocks_ahead + 1);
+}
+
+/* The size of the blocks of a task, except for the last one, which may be
+ * smaller. They are about equal, so that no block is left with little work.
+ * Returns 0 if the task can't be cut into blocks within the limit. */
+static size_t block_size(const moev_task *task, size_t limit)
+{
+    size_t unit = task->cut_bytes;
+    if (task->weight_bytes <= limit) {
+        return task->weight_bytes;
+    }
+    if (unit == 0 || limit < unit) {
+        return 0;
+    }
+    size_t units = (task->weight_bytes - 1) / unit + 1;
+    size_t blocks = (units - 1) / (limit / unit) + 1;
+    return ((units - 1) / blocks + 1) * unit;
+}
+
 static moev_status check(const moev_run *run)
 {
     const moev_schedule *schedule = run->schedule;
@@ -131,9 +156,7 @@ static moev_status check(const moev_run *run)
                 continue;
             }
             has_worker = true;
-            size_t block =
-                schedule->block_bytes ? schedule->block_bytes : run->workers[h].fast_bytes / blocks;
-            if (task->weight_bytes > block) {
+            if (task->weight_bytes > 0 && block_size(task, block_limit(run, h)) == 0) {
                 return MOEV_ERR_BLOCK_SIZE;
             }
         }
@@ -201,61 +224,105 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     return MOEV_OK;
 }
 
-static void run_one(const moev_run *run, const moev_task *task, uint32_t hart)
+/* Before the first block of a task. False if the task must not run. */
+static bool start_task(const moev_run *run, const moev_task *task, uint32_t hart)
 {
     struct moev_run_state *s = run->state;
-    atomic_uint *unfinished = &s->unfinished[task->expert];
-
     if (!may_run(run, task, hart)) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
     }
     if (atomic_fetch_or_explicit(&s->progress[task - run->tasks], STARTED, memory_order_relaxed) &
         STARTED) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
-        return;
+        return false;
     }
 
     if (task->stage == MOEV_DOWN) {
         /* Acquire pairs with the release below: the results of the gate and up
          * tasks are visible once the counter reads 0. */
-        while (atomic_load_explicit(unfinished, memory_order_acquire) != 0) {
+        while (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
         }
     }
-    run->run_task(task, hart, run->context);
+    return true;
+}
+
+/* After its last block. */
+static void end_task(const moev_run *run, const moev_task *task)
+{
     if (task->stage == MOEV_GATE_UP) {
-        atomic_fetch_sub_explicit(unfinished, 1, memory_order_release);
+        atomic_fetch_sub_explicit(&run->state->unfinished[task->expert], 1, memory_order_release);
     }
+}
+
+static bool is_last(const moev_block *block)
+{
+    return block->offset + block->bytes == block->task->weight_bytes;
+}
+
+/* Moves on to the next block, and claims a task if the last one has no blocks
+ * left. False if there are no tasks left either. */
+static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
+{
+    const moev_schedule *schedule = run->schedule;
+    const moev_task *task = block->task;
+    size_t offset = 0;
+    if (task && !is_last(block)) {
+        offset = block->offset + block->bytes;
+    } else {
+        moev_next_task_fn next = schedule->next_task ? schedule->next_task : moev_next_shared;
+        task = next(run, schedule->state, hart);
+        if (!task) {
+            return false;
+        }
+    }
+    size_t size = block_size(task, block_limit(run, hart));
+    size_t left = task->weight_bytes - offset;
+    if (size == 0) {
+        size = left; /* next_task gave the task to a hart that it does not fit on */
+    }
+    *block = (moev_block){.task = task, .offset = offset, .bytes = left < size ? left : size};
+    return true;
 }
 
 void moev_run_worker(const moev_run *run, uint32_t hart)
 {
-    const moev_schedule *schedule = run->schedule;
+    const uint32_t blocks_ahead = run->schedule->blocks_ahead;
     const moev_worker *worker = &run->workers[hart];
-    moev_next_task_fn next_task = schedule->next_task ? schedule->next_task : moev_next_shared;
 
-    /* Tasks that are claimed but not run yet, oldest at `first`. */
-    const moev_task *claimed[MOEV_MAX_BLOCKS_AHEAD + 1];
+    /* Blocks that are not run yet, oldest at `first`. */
+    moev_block blocks[MOEV_MAX_BLOCKS_AHEAD + 1];
+    moev_block newest = {.task = NULL};
     uint32_t first = 0;
     uint32_t count = 0;
     bool more = true;
+    bool runs = false; /* the task that the hart is working on */
 
     for (;;) {
-        while (more && count <= schedule->blocks_ahead) {
-            const moev_task *task = next_task(run, schedule->state, hart);
-            if (!task) {
-                more = false;
+        while (more && count <= blocks_ahead) {
+            more = next_block(run, hart, &newest);
+            if (!more) {
                 break;
             }
-            /* A task that runs right away gains nothing from a fetch. */
+            /* A block that runs right away gains nothing from a fetch. */
             if (count > 0 && worker->fetch) {
-                worker->fetch(task->weights, task->weight_bytes);
+                worker->fetch((const char *) newest.task->weights + newest.offset, newest.bytes);
             }
-            claimed[(first + count++) % (MOEV_MAX_BLOCKS_AHEAD + 1)] = task;
+            blocks[(first + count++) % (MOEV_MAX_BLOCKS_AHEAD + 1)] = newest;
         }
         if (count == 0) {
             return;
         }
-        run_one(run, claimed[first], hart);
+
+        const moev_block *block = &blocks[first];
+        if (block->offset == 0) {
+            runs = start_task(run, block->task, hart);
+        }
+        if (runs) {
+            run->run_block(block, hart, run->context);
+            if (is_last(block)) {
+                end_task(run, block->task);
+            }
+        }
         first = (first + 1) % (MOEV_MAX_BLOCKS_AHEAD + 1);
         count--;
     }

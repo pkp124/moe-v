@@ -86,13 +86,13 @@ moev_worker hart_worker(uint32_t hart)
 {
     uint32_t class = moev_cores[hart].processor;
     uint64_t bytes = 0;
-    for (size_t l = 0; l < MOEV_NUM_LEVELS; l++) {
+    for (size_t l = 0; l < MOEV_NUM_LEVELS && bytes == 0; l++) {
         const moev_mem_level *level = &moev_levels[l];
-        if (level->kind == MOEV_MEM_CACHE && level->scope != MOEV_PER_SYSTEM &&
-            level->size[class]) {
-            uint32_t harts = level->scope == MOEV_PER_CLASS ? moev_classes[class].num_harts : 1;
-            uint64_t share = level->size[class] / harts;
-            bytes = share > bytes ? share : bytes;
+        if (level->kind == MOEV_MEM_CACHE) {
+            uint32_t harts = level->scope == MOEV_PER_SYSTEM  ? MOEV_NUM_HARTS
+                             : level->scope == MOEV_PER_CLASS ? moev_classes[class].num_harts
+                                                              : 1;
+            bytes = level->size[class] / harts / 2;
         }
     }
     return (moev_worker){.fast_bytes = bytes, .fetch = moev_fetch_to_cache};

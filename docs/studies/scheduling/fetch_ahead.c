@@ -40,12 +40,14 @@ static void timed_fetch(const void *block, size_t bytes)
     fetching += read_cycles() - before;
 }
 
-static void run_task(const moev_task *task, uint32_t hart, void *context)
+static void run_block(const moev_block *block, uint32_t hart, void *context)
 {
+    const moev_task *task = block->task; /* never cut */
     (void) context;
     unsigned vlen = moev_classes[moev_cores[hart].processor].vlen_bits;
     moev_kernel_i8_for_vlen(vlen)->fn(task->weights, MOEV_PANEL_COLS, PANEL_DEPTH, inputs,
-                                      PANEL_DEPTH, task->tokens, results[hart], MOEV_PANEL_COLS);
+                                      PANEL_DEPTH, task->tokens, results[hart], MOEV_PANEL_COLS,
+                                      MOEV_FETCH_EVERY_PASS);
 }
 
 static void prepare(uint32_t set, uint32_t tokens, const moev_schedule *schedule)
@@ -71,7 +73,7 @@ static void prepare(uint32_t set, uint32_t tokens, const moev_schedule *schedule
                      .num_experts = 1,
                      .workers = workers,
                      .num_workers = MOEV_NUM_HARTS,
-                     .run_task = run_task};
+                     .run_block = run_block};
     if (moev_run_init(&run, workspace) != MOEV_OK) {
         print_text("REFUSED\n");
     }

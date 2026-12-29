@@ -35,7 +35,7 @@ The `simulation` section stays. It sets up the simulator and says nothing about 
 ```c
 typedef struct {
     size_t block_bytes;           /* 0: fast memory / (blocks_ahead + 1) */
-    uint32_t blocks_ahead;        /* tasks claimed and fetched before they are needed */
+    uint32_t blocks_ahead;        /* blocks fetched before they are needed */
     enum moev_order order;        /* mixed, largest first, or as listed */
     const uint64_t *expert_harts; /* a mask of allowed harts per expert, or NULL for any */
     moev_next_task_fn next_task;  /* hands out the next task for a hart. NULL: the shared list */

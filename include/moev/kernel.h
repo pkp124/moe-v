@@ -10,14 +10,27 @@
 extern "C" {
 #endif
 
-/* Computes, for each token t and each column c < cols:
+/* A kernel goes through the weights once for every few tokens. This says in
+ * which of these passes it asks the caches for weights a few rows ahead. It
+ * changes speed, never results. */
+enum moev_fetch {
+    MOEV_FETCH_NONE,       /* the weights are in L1 or a scratchpad */
+    MOEV_FETCH_FIRST_PASS, /* they are further away, but fit in L1 */
+    MOEV_FETCH_EVERY_PASS, /* they don't fit in L1 */
+};
+
+/* Adds, for each token t and each column c < cols:
  *
- *   out[t * out_stride + c] = sum over k < depth of
- *                             x[t * x_stride + k] * panel[k * MOEV_PANEL_COLS + c]
+ *   out[t * out_stride + c] += sum over k < depth of
+ *                              x[t * x_stride + k] * panel[k * MOEV_PANEL_COLS + c]
  *
- * with cols <= MOEV_PANEL_COLS and depth <= MOEV_MAX_DEPTH. Overwrites `out`. */
+ * with cols <= MOEV_PANEL_COLS and depth <= MOEV_MAX_DEPTH. A panel can be cut
+ * in depth and computed in several calls, which is fastest if every part but
+ * the last has an even depth. The depths together must not exceed
+ * MOEV_MAX_DEPTH either. */
 typedef void (*moev_panel_i8_fn)(const int8_t *panel, size_t cols, size_t depth, const int8_t *x,
-                                 size_t x_stride, size_t tokens, int32_t *out, size_t out_stride);
+                                 size_t x_stride, size_t tokens, int32_t *out, size_t out_stride,
+                                 enum moev_fetch fetch);
 
 typedef struct {
     const char *name;

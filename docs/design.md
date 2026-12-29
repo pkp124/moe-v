@@ -103,10 +103,10 @@ A single int8 layout works without waste while the largest VLEN is at most 4 tim
 ```mermaid
 flowchart TB
     subgraph narrow["Narrow core, VLEN 256"]
-        nl1["L1: tokens, sums and<br/>the next rows of weights"] --- nl2["L2: current block"]
+        nl1["L1: tokens, sums and<br/>the current block"] --- nl2["L2: sums of the task"]
     end
     subgraph wide["Wide core, VLEN 1024"]
-        wl1["L1: tokens, sums and<br/>the next rows of weights"] --- wl2["L2: current block"]
+        wl1["L1: tokens, sums and<br/>the current block"] --- wl2["L2: sums of the task"]
         tcm["Scratchpad: current and next block<br/>(later step)"]
     end
     nl2 --- l3["Shared L3, optional: inputs and results"]
@@ -115,7 +115,7 @@ flowchart TB
     tcm --- dram
 ```
 
-The runtime is told how much fast memory each core has: its scratchpad or its share of L2, taken from the generated header. It cuts each task into blocks that fit there: one block in L2, or two in a scratchpad, where the next one is fetched ahead. Cutting is not built yet, so today a task that is larger than a block is refused. Neither is copying into scratchpads, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime is told how much fast memory each core has: its scratchpad or half of its L1, taken from the generated header. It cuts each task into blocks that fit there: one block in L1, or two in a scratchpad, where the next one is fetched ahead. All tokens of the task go through one block before the next one starts, so only the first tokens wait for the weights. See [ADR 0017](adr/0017-blocks-fit-l1.md). Copying into scratchpads is not built yet, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 

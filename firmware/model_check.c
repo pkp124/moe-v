@@ -19,7 +19,7 @@ static void wait_for_all(void *context)
     hart_barrier();
 }
 
-/* The default schedule, and counts how many tasks each hart takes. */
+/* The shared list. Counts how many tasks each hart takes. */
 static const moev_task *next_counted(const moev_run *moe_run, void *state, uint32_t hart)
 {
     const moev_task *task = moev_next_shared(moe_run, NULL, hart);
@@ -27,11 +27,14 @@ static const moev_task *next_counted(const moev_run *moe_run, void *state, uint3
     return task;
 }
 
-static bool prepare(uint32_t prompt_step)
+/* With small blocks, every task is cut into 3 or more, and one is fetched ahead. */
+static bool prepare(uint32_t prompt_step, bool small_blocks)
 {
     static moev_schedule schedule;
     schedule = moev_default_schedule;
     schedule.next_task = next_counted;
+    schedule.block_bytes = small_blocks ? 2048 : 0;
+    schedule.blocks_ahead = small_blocks ? 1 : 0;
     schedule.state = tasks_taken;
     for (uint32_t h = 0; h < MOEV_NUM_HARTS; h++) {
         workers[h] = hart_worker(h);
@@ -54,6 +57,7 @@ static int check(moev_status status)
     bool all_worked = true;
     print_text("prompt tokens at once: ");
     print_number(run.prompt_step);
+    print_text(run.schedule->block_bytes ? ", small blocks" : ", whole tasks");
     print_text(", status ");
     print_number((uint64_t) status);
     print_text(same ? ", same bits as other targets, tasks of each hart:"
@@ -79,7 +83,7 @@ int hart_main(uint32_t hart)
     for (size_t i = 0; i < sizeof prompt_steps / sizeof prompt_steps[0]; i++) {
         hart_barrier();
         if (hart == 0) {
-            fits = prepare(prompt_steps[i]);
+            fits = prepare(prompt_steps[i], i == 1);
         }
         hart_barrier();
         if (!fits) {

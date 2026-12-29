@@ -6,7 +6,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
-/* Tokens given to a kernel at a time. The largest block of any kernel. */
+/* Tokens given to a kernel at a time. The most that any kernel takes at once. */
 enum { BATCH = 8 };
 
 /* What a task multiplies. */
@@ -41,6 +41,7 @@ struct moev_moe_state {
     moev_task *tasks;
     task_args *args;
     int8_t *gathered; /* [hart][BATCH][width] */
+    int32_t *sums;    /* [hart][token][MOEV_PANEL_COLS], for the task that a hart works on */
     float *softmax;   /* [hart][expert] */
     void *run_workspace;
 };
@@ -86,6 +87,7 @@ static size_t lay_out(struct moev_moe_state *s, char *base, const moev_moe *laye
     s->tasks = place(base, &used, tasks * sizeof(moev_task));
     s->args = place(base, &used, tasks * sizeof(task_args));
     s->gathered = place(base, &used, num_workers * BATCH * layer->width);
+    s->sums = place(base, &used, num_workers * tokens * MOEV_PANEL_COLS * sizeof(int32_t));
     s->softmax = place(base, &used, (size_t) num_workers * layer->num_experts * sizeof(float));
     s->run_workspace = place(
         base, &used, moev_run_workspace_bytes((uint32_t) tasks, layer->num_experts, num_workers));
@@ -248,46 +250,12 @@ static uint32_t add_tasks(struct moev_moe_state *s, uint32_t count, uint32_t exp
             .stage = args.matrix == DOWN ? MOEV_DOWN : MOEV_GATE_UP,
             .tokens = s->first_row[expert + 1] - s->first_row[expert],
             .weight_bytes = bytes,
+            .cut_bytes = 2 * MOEV_PANEL_COLS, /* kernels take inputs in pairs */
             .weights = m->weights.data + args.panel * bytes,
             .args = &s->args[count],
         };
     }
     return count;
-}
-
-/* Multiplies the rows of an expert by one panel of the gate or up matrix. */
-static void run_gate_or_up(const moev_moe_pass *pass, const moev_kernel_i8 *kernel,
-                           const moev_linear_i8 *m, const moev_task *task, uint32_t hart)
-{
-    const size_t width = pass->layer->width;
-    const size_t hidden = pass->layer->hidden;
-    struct moev_moe_state *s = pass->state;
-    const task_args *args = task->args;
-    int8_t *gathered = s->gathered + hart * BATCH * width;
-    float *out = args->matrix == GATE ? s->gate : s->up;
-    size_t first_col = (size_t) args->panel * MOEV_PANEL_COLS;
-    size_t cols = hidden - first_col < MOEV_PANEL_COLS ? hidden - first_col : MOEV_PANEL_COLS;
-    size_t end = s->first_row[task->expert + 1];
-
-    for (size_t row = s->first_row[task->expert]; row < end; row += BATCH) {
-        size_t count = end - row < BATCH ? end - row : BATCH;
-        int32_t sums[BATCH * MOEV_PANEL_COLS];
-        for (size_t i = 0; i < count; i++) {
-            __builtin_memcpy(gathered + i * width, s->inputs + s->row_token[row + i] * width,
-                             width);
-        }
-        kernel->fn(task->weights, cols, width, gathered, width, count, sums, MOEV_PANEL_COLS);
-
-        for (size_t i = 0; i < count; i++) {
-            float input_scale = s->input_scales[s->row_token[row + i]];
-            float *dst = out + (row + i) * hidden + first_col;
-            for (size_t c = 0; c < cols; c++) {
-                float value = (float) sums[i * MOEV_PANEL_COLS + c] *
-                              (input_scale * m->scales[first_col + c]);
-                dst[c] = args->matrix == GATE ? moev_silu(value) : value;
-            }
-        }
-    }
 }
 
 /* Multiplies gate and up, and quantizes the result. */
@@ -305,50 +273,94 @@ static void run_middle(const moev_moe_pass *pass, uint32_t expert)
     }
 }
 
-static void run_down(const moev_moe_pass *pass, const moev_kernel_i8 *kernel,
-                     const moev_linear_i8 *m, const moev_task *task)
+/* Adds the products of one block to the sums of its task. */
+static void multiply(const moev_moe_pass *pass, const moev_block *block, size_t cols, uint32_t hart,
+                     int32_t *sums)
 {
     const size_t width = pass->layer->width;
     const size_t hidden = pass->layer->hidden;
     struct moev_moe_state *s = pass->state;
-    const task_args *args = task->args;
-    size_t first_col = (size_t) args->panel * MOEV_PANEL_COLS;
-    size_t cols = width - first_col < MOEV_PANEL_COLS ? width - first_col : MOEV_PANEL_COLS;
-    size_t end = s->first_row[task->expert + 1];
+    const moev_kernel_i8 *kernel = moev_kernel_i8_for_vlen(moev_hart_vlen());
+    const int8_t *weights = (const int8_t *) block->task->weights + block->offset;
+    const size_t first = block->offset / MOEV_PANEL_COLS; /* input */
+    const size_t depth = block->bytes / MOEV_PANEL_COLS;
+    int8_t *gathered = s->gathered + hart * BATCH * width;
+    const uint32_t *token = s->row_token + s->first_row[block->task->expert];
 
-    for (size_t row = s->first_row[task->expert]; row < end; row += BATCH) {
-        size_t count = end - row < BATCH ? end - row : BATCH;
-        int32_t sums[BATCH * MOEV_PANEL_COLS];
-        kernel->fn(task->weights, cols, hidden, s->middle + row * hidden, hidden, count, sums,
-                   MOEV_PANEL_COLS);
-
-        for (size_t i = 0; i < count; i++) {
-            float *dst = s->down + (row + i) * width + first_col;
-            for (size_t c = 0; c < cols; c++) {
-                dst[c] = (float) sums[i * MOEV_PANEL_COLS + c] *
-                         (s->middle_scales[row + i] * m->scales[first_col + c]);
+    for (size_t row = 0; row < block->task->tokens; row += BATCH) {
+        size_t left = block->task->tokens - row;
+        size_t count = left < BATCH ? left : BATCH;
+        const int8_t *x = gathered;
+        size_t stride = depth;
+        if (block->task->stage == MOEV_DOWN) {
+            x = s->middle + (s->first_row[block->task->expert] + row) * hidden + first;
+            stride = hidden;
+        } else {
+            for (size_t i = 0; i < count; i++) {
+                __builtin_memcpy(gathered + i * depth, s->inputs + token[row + i] * width + first,
+                                 depth);
             }
+        }
+        /* The runtime makes blocks that fit in L1, so later batches find the
+         * weights there. */
+        kernel->fn(weights, cols, depth, x, stride, count, sums + row * MOEV_PANEL_COLS,
+                   MOEV_PANEL_COLS, row == 0 ? MOEV_FETCH_FIRST_PASS : MOEV_FETCH_NONE);
+    }
+}
+
+/* Turns the sums of a task into its results. */
+static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols,
+                   const int32_t *sums)
+{
+    const moev_moe *layer = pass->layer;
+    const moev_expert *expert = &layer->experts[task->expert];
+    struct moev_moe_state *s = pass->state;
+    const task_args *args = task->args;
+    const size_t first_col = (size_t) args->panel * MOEV_PANEL_COLS;
+    const moev_linear_i8 *m = args->matrix == GATE ? &expert->gate
+                              : args->matrix == UP ? &expert->up
+                                                   : &expert->down;
+    float *out = args->matrix == GATE ? s->gate : args->matrix == UP ? s->up : s->down;
+
+    for (size_t i = 0; i < task->tokens; i++) {
+        size_t row = s->first_row[task->expert] + i;
+        float input_scale =
+            args->matrix == DOWN ? s->middle_scales[row] : s->input_scales[s->row_token[row]];
+        float *dst = out + row * m->weights.cols + first_col;
+        for (size_t c = 0; c < cols; c++) {
+            float value =
+                (float) sums[i * MOEV_PANEL_COLS + c] * (input_scale * m->scales[first_col + c]);
+            dst[c] = args->matrix == GATE ? moev_silu(value) : value;
         }
     }
 }
 
-static void run_task(const moev_task *task, uint32_t hart, void *context)
+static void run_block(const moev_block *block, uint32_t hart, void *context)
 {
     const moev_moe_pass *pass = context;
-    const moev_expert *expert = &pass->layer->experts[task->expert];
-    const moev_kernel_i8 *kernel = moev_kernel_i8_for_vlen(moev_hart_vlen());
+    struct moev_moe_state *s = pass->state;
+    const moev_task *task = block->task;
     const task_args *args = task->args;
+    size_t left = (args->matrix == DOWN ? pass->layer->width : pass->layer->hidden) -
+                  (size_t) args->panel * MOEV_PANEL_COLS;
+    size_t cols = left < MOEV_PANEL_COLS ? left : MOEV_PANEL_COLS;
+    int32_t *sums = s->sums + (size_t) hart * pass->tokens * MOEV_PANEL_COLS;
 
-    if (args->matrix == DOWN) {
-        run_down(pass, kernel, &expert->down, task);
+    if (block->offset == 0) {
+        for (size_t i = 0; i < (size_t) task->tokens * MOEV_PANEL_COLS; i++) {
+            sums[i] = 0;
+        }
+    }
+    multiply(pass, block, cols, hart, sums);
+    if (block->offset + block->bytes < task->weight_bytes) {
         return;
     }
-    run_gate_or_up(pass, kernel, args->matrix == GATE ? &expert->gate : &expert->up, task, hart);
+    finish(pass, task, cols, sums);
 
     /* Whoever finishes last sees the results of all the others. Down tasks can't
      * start before this returns, because this task has not finished yet. */
-    if (atomic_fetch_sub_explicit(&pass->state->unfinished[task->expert], 1,
-                                  memory_order_acq_rel) == 1) {
+    if (task->stage == MOEV_GATE_UP &&
+        atomic_fetch_sub_explicit(&s->unfinished[task->expert], 1, memory_order_acq_rel) == 1) {
         run_middle(pass, task->expert);
     }
 }
@@ -399,7 +411,7 @@ static moev_status group(moev_moe_pass *pass)
         .num_experts = layer->num_experts,
         .workers = pass->workers,
         .num_workers = pass->num_workers,
-        .run_task = run_task,
+        .run_block = run_block,
         .context = pass,
     };
     return moev_run_init(&s->run, s->run_workspace);

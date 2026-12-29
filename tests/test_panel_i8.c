@@ -1,10 +1,11 @@
 /* Compares every kernel this hart can run with a plain matrix multiply on the
- * unpacked weights. Each buffer ends at an unmapped page, so reading or writing
- * past the end crashes the test. */
+ * unpacked weights, for whole panels and for panels cut in depth. Each buffer ends at an unmapped
+ * page, so reading or writing past the end crashes the test. */
 #define _DEFAULT_SOURCE
 #include "moev/matmul.h"
 #include "test_support.h"
 
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -35,6 +36,41 @@ static void guarded_free(guarded g)
 }
 
 typedef enum { RANDOM, EXTREME } fill;
+
+/* Computes one panel in blocks of `rows` inputs, and leaves the result in `out`. */
+static void multiply_in_blocks(const moev_kernel_i8 *kernel, const moev_panels_i8 *w, size_t panel,
+                               size_t rows, enum moev_fetch fetch, const int8_t *x, size_t x_stride,
+                               size_t tokens, int32_t *out, size_t out_stride)
+{
+    size_t first = panel * MOEV_PANEL_COLS;
+    size_t cols = w->cols - first < MOEV_PANEL_COLS ? w->cols - first : MOEV_PANEL_COLS;
+    for (size_t t = 0; t < tokens; t++) {
+        memset(out + t * out_stride + first, 0, cols * sizeof *out);
+    }
+    for (size_t k = 0; k < w->depth; k += rows) {
+        size_t depth = w->depth - k < rows ? w->depth - k : rows;
+        kernel->fn(w->data + first * w->depth + k * MOEV_PANEL_COLS, cols, depth, x + k, x_stride,
+                   tokens, out + first, out_stride, fetch);
+    }
+}
+
+static void check_result(const char *name, const int8_t *weights, size_t cols, size_t depth,
+                         const int8_t *x, size_t x_stride, size_t tokens, const int32_t *out,
+                         size_t out_stride)
+{
+    for (size_t j = 0; j < (tokens - 1) * out_stride + cols; j++) {
+        size_t t = j / out_stride, c = j % out_stride;
+        int64_t want = CANARY; /* the gap between rows must stay untouched */
+        if (c < cols) {
+            want = 0;
+            for (size_t k = 0; k < depth; k++) {
+                want += (int64_t) x[t * x_stride + k] * weights[c * depth + k];
+            }
+        }
+        CHECK(out[j] == want, "%s: %zu columns, depth %zu, %zu tokens: [%zu][%zu] is %d", name,
+              cols, depth, tokens, t, c, (int) out[j]);
+    }
+}
 
 static void run_case(size_t cols, size_t depth, size_t tokens, fill mode)
 {
@@ -74,17 +110,18 @@ static void run_case(size_t cols, size_t depth, size_t tokens, fill mode)
         moev_matmul_i8(&kernels[i], &w, panels / 2, panels, x, x_stride, tokens, out, out_stride);
         moev_matmul_i8(&kernels[i], &w, 0, panels / 2, x, x_stride, tokens, out, out_stride);
 
-        for (size_t j = 0; j < out_len; j++) {
-            size_t t = j / out_stride, c = j % out_stride;
-            int64_t want = CANARY; /* the gap between rows must stay untouched */
-            if (c < cols) {
-                want = 0;
-                for (size_t k = 0; k < depth; k++) {
-                    want += (int64_t) x[t * x_stride + k] * weights[c * depth + k];
-                }
+        check_result(kernels[i].name, weights, cols, depth, x, x_stride, tokens, out, out_stride);
+
+        /* Every even cut, up to a few, and one odd cut, which is slower but right. */
+        static const size_t rows[] = {2, 3, 4, 16, 64, 128};
+        for (size_t r = 0; r < sizeof rows / sizeof rows[0] && rows[r] < depth && depth < 1000;
+             r++) {
+            for (size_t p = 0; p < panels; p++) {
+                multiply_in_blocks(&kernels[i], &w, p, rows[r], (enum moev_fetch)((r + p) % 3), x,
+                                   x_stride, tokens, out, out_stride);
             }
-            CHECK(out[j] == want, "%s: %zu columns, depth %zu, %zu tokens: [%zu][%zu] is %d",
-                  kernels[i].name, cols, depth, tokens, t, c, (int) out[j]);
+            check_result(kernels[i].name, weights, cols, depth, x, x_stride, tokens, out,
+                         out_stride);
         }
     }
 
