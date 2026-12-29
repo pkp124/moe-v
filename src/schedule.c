@@ -115,6 +115,7 @@ static size_t block_limit(const moev_run *run, uint32_t hart)
 
 /* The size of the next block of a task that has `left` bytes to go. The blocks
  * of a task differ by one cut at most, so that none is left with little work.
+ * Only bytes after the last place for a cut can make the last one smaller.
  * Returns 0 if the task can't be cut into blocks within the limit. */
 static size_t block_size(const moev_task *task, size_t left, size_t limit)
 {
