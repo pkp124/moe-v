@@ -1,0 +1,75 @@
+/* One block of a vector panel kernel: MOEV_TOKENS tokens times one panel.
+ *
+ * Include once per token count, after defining:
+ *   MOEV_TOKENS             number of tokens in the block: 1, 2, 4 or 8
+ *   MOEV_W, MOEV_A, MOEV_S      LMUL suffixes for int8, int16 and int32
+ *   MOEV_VW, MOEV_VA, MOEV_VS   the matching vector types
+ *
+ * RVV types cannot go in arrays, so the per-token code is repeated by macro.
+ *
+ * Products of two inputs are added in int16 and then widened into the int32
+ * sums. Weights are never -128, so two products always fit. Each column is
+ * summed in its own lane, which keeps the result independent of VLEN. */
+
+#define MOEV_CAT_(a, b) a##b
+#define MOEV_CAT(a, b) MOEV_CAT_(a, b)
+#define MOEV_OP(op, lmul) MOEV_CAT(op, lmul)
+
+#define MOEV_EACH_1(M) M(0)
+#define MOEV_EACH_2(M) MOEV_EACH_1(M) M(1)
+#define MOEV_EACH_4(M) MOEV_EACH_2(M) M(2) M(3)
+#define MOEV_EACH_8(M) MOEV_EACH_4(M) M(4) M(5) M(6) M(7)
+#define MOEV_EACH_TOKEN(M) MOEV_CAT(MOEV_EACH_, MOEV_TOKENS)(M)
+
+static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size_t depth,
+                                          const int8_t *x, size_t x_stride, int32_t *out,
+                                          size_t out_stride)
+{
+    const size_t vl = cols;
+    size_t k = 0;
+
+#define MOEV_INIT(t) MOEV_VS sum##t = MOEV_OP(__riscv_vmv_v_x_i32, MOEV_S)(0, vl);
+    MOEV_EACH_TOKEN(MOEV_INIT)
+
+    for (; k + 2 <= depth; k += 2) {
+        MOEV_VW row0 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + k * MOEV_PANEL_COLS, vl);
+        MOEV_VW row1 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + (k + 1) * MOEV_PANEL_COLS, vl);
+
+#define MOEV_ADD_PAIR(t)                                                                           \
+    {                                                                                              \
+        const int8_t *in = x + (t) * x_stride + k;                                                 \
+        MOEV_VA pair = MOEV_OP(__riscv_vwmul_vx_i16, MOEV_A)(row0, in[0], vl);                     \
+        pair = MOEV_OP(__riscv_vwmacc_vx_i16, MOEV_A)(pair, in[1], row1, vl);                      \
+        sum##t = MOEV_OP(__riscv_vwadd_wv_i32, MOEV_S)(sum##t, pair, vl);                          \
+    }
+        MOEV_EACH_TOKEN(MOEV_ADD_PAIR)
+    }
+
+    if (k < depth) {
+        MOEV_VW row = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + k * MOEV_PANEL_COLS, vl);
+
+#define MOEV_ADD_LAST(t)                                                                           \
+    {                                                                                              \
+        MOEV_VA one = MOEV_OP(__riscv_vwmul_vx_i16, MOEV_A)(row, x[(t) * x_stride + k], vl);       \
+        sum##t = MOEV_OP(__riscv_vwadd_wv_i32, MOEV_S)(sum##t, one, vl);                           \
+    }
+        MOEV_EACH_TOKEN(MOEV_ADD_LAST)
+    }
+
+#define MOEV_STORE(t) MOEV_OP(__riscv_vse32_v_i32, MOEV_S)(out + (t) * out_stride, sum##t, vl);
+    MOEV_EACH_TOKEN(MOEV_STORE)
+}
+
+#undef MOEV_CAT_
+#undef MOEV_CAT
+#undef MOEV_OP
+#undef MOEV_EACH_1
+#undef MOEV_EACH_2
+#undef MOEV_EACH_4
+#undef MOEV_EACH_8
+#undef MOEV_EACH_TOKEN
+#undef MOEV_INIT
+#undef MOEV_ADD_PAIR
+#undef MOEV_ADD_LAST
+#undef MOEV_STORE
+#undef MOEV_TOKENS
