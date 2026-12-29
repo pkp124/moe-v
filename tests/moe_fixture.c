@@ -72,7 +72,8 @@ static void make_weights(void)
         };
     }
     for (size_t i = 0; i < FIXTURE_EXPERTS * FIXTURE_WIDTH; i++) {
-        router[i] = 0.3f * random_float(&seed);
+        size_t expert = i / FIXTURE_WIDTH;
+        router[i % FIXTURE_WIDTH * FIXTURE_EXPERTS + expert] = 0.3f * random_float(&seed);
     }
     for (size_t i = 0; i < FIXTURE_MAX_TOKENS * FIXTURE_WIDTH; i++) {
         fixture_x[i] = random_float(&seed);
@@ -86,8 +87,8 @@ static void make_weights(void)
     for (size_t i = 0; i < FIXTURE_MAX_TOKENS * FIXTURE_WIDTH; i++) {
         fixture_x[i] *= 0.5f + 0.125f * (float) (i / FIXTURE_WIDTH);
     }
-    router[1 * FIXTURE_WIDTH - 1] = 5.0f;
-    router[2 * FIXTURE_WIDTH - 1] = -5.0f;
+    router[(FIXTURE_WIDTH - 1) * FIXTURE_EXPERTS + 0] = 5.0f;
+    router[(FIXTURE_WIDTH - 1) * FIXTURE_EXPERTS + 1] = -5.0f;
 }
 
 const moev_moe *fixture_layer(const fixture_case *c)

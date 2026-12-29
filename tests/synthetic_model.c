@@ -78,7 +78,8 @@ void model_init(void)
             };
         }
         for (size_t i = 0; i < MODEL_EXPERTS * MODEL_WIDTH; i++) {
-            routers[l][i] = 0.3f * random_float(&seed);
+            size_t expert = i / MODEL_WIDTH;
+            routers[l][i % MODEL_WIDTH * MODEL_EXPERTS + expert] = 0.3f * random_float(&seed);
         }
         layers[l] = (moev_moe){
             .width = MODEL_WIDTH,

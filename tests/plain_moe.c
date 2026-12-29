@@ -47,7 +47,7 @@ void plain_moe(const moev_moe *layer, const float *x, uint32_t tokens, float *y)
         for (size_t e = 0; e < experts; e++) {
             scores[e] = 0.0f;
             for (size_t i = 0; i < width; i++) {
-                scores[e] += layer->router[e * width + i] * x[i];
+                scores[e] += layer->router[i * experts + e] * x[i];
             }
             largest = e == 0 || scores[e] > largest ? scores[e] : largest;
         }
