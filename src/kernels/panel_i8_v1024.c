@@ -1,5 +1,5 @@
 /* Panel kernel for VLEN 1024 and up. One token's 64 int32 sums take LMUL 2, so
- * eight tokens fit: 16 registers of sums, 1 of int16 products and 2 of
+ * eight tokens fit: 16 registers of sums, 8 of int16 products and 2 of
  * weights. */
 #include "kernels/panel_i8.h"
 #include "moev/panels.h"

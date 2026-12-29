@@ -4,7 +4,7 @@ project(
   MoeV
   VERSION 0.1.0
   DESCRIPTION "Mixture-of-experts inference across RISC-V cores with different vector lengths"
-  LANGUAGES C)
+  LANGUAGES C ASM)
 
 option(MOEV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ${PROJECT_IS_TOP_LEVEL})
 option(MOEV_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
@@ -16,7 +16,9 @@ add_subdirectory(src)
 
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest) # defines BUILD_TESTING and calls enable_testing()
-  if(BUILD_TESTING)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+    add_subdirectory(firmware)
+  elseif(BUILD_TESTING)
     add_subdirectory(tests)
   endif()
 endif()

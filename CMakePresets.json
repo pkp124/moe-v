@@ -32,12 +32,20 @@
       "displayName": "RISC-V on QEMU, built with GCC",
       "description": "Checks that the kernels do not depend on one compiler",
       "cacheVariables": { "CMAKE_C_COMPILER": "riscv64-linux-gnu-gcc-14" }
+    },
+    {
+      "name": "gem5",
+      "inherits": "base",
+      "displayName": "Bare metal on gem5",
+      "description": "Firmware for each system in systems/, with timing. Needs gem5.opt",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/riscv64-baremetal.cmake"
     }
   ],
   "buildPresets": [
     { "name": "host", "configurePreset": "host" },
     { "name": "qemu", "configurePreset": "qemu" },
-    { "name": "qemu-gcc", "configurePreset": "qemu-gcc" }
+    { "name": "qemu-gcc", "configurePreset": "qemu-gcc" },
+    { "name": "gem5", "configurePreset": "gem5" }
   ],
   "testPresets": [
     {
@@ -48,7 +56,8 @@
     },
     { "name": "host", "inherits": "base", "configurePreset": "host" },
     { "name": "qemu", "inherits": "base", "configurePreset": "qemu" },
-    { "name": "qemu-gcc", "inherits": "base", "configurePreset": "qemu-gcc" }
+    { "name": "qemu-gcc", "inherits": "base", "configurePreset": "qemu-gcc" },
+    { "name": "gem5", "inherits": "base", "configurePreset": "gem5" }
   ],
   "workflowPresets": [
     {
@@ -73,6 +82,14 @@
         { "type": "configure", "name": "qemu-gcc" },
         { "type": "build", "name": "qemu-gcc" },
         { "type": "test", "name": "qemu-gcc" }
+      ]
+    },
+    {
+      "name": "gem5",
+      "steps": [
+        { "type": "configure", "name": "gem5" },
+        { "type": "build", "name": "gem5" },
+        { "type": "test", "name": "gem5" }
       ]
     }
   ]

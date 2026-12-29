@@ -23,6 +23,18 @@ jobs:
           sudo apt-get install -y ninja-build clang gcc-14-riscv64-linux-gnu qemu-user
       - run: cmake --workflow --preset ${{ matrix.preset }}
 
+  # Building gem5 takes about an hour, so CI only checks that firmware builds.
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang lld
+      - run: cmake --preset gem5
+      - run: cmake --build --preset gem5
+
   format:
     runs-on: ubuntu-24.04
     steps:
