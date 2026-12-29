@@ -12,7 +12,8 @@
  * summed in its own lane, which keeps the result independent of VLEN.
  *
  * With `fetch`, each step also asks the caches for the rows MOEV_ROWS_AHEAD further on, so
- * that they are in L1 when the loop gets there (ADR 0016). Near the end of the
+ * that they are in L1 when the loop gets there (ADR 0016). The first rows are
+ * asked for before the loop (ADR 0019). Near the end of the
  * panel this reads a little past it, which is harmless: a prefetch never
  * faults. */
 
@@ -88,6 +89,10 @@ static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size
                                           size_t out_stride, bool fetch)
 {
     if (fetch) {
+        /* The loop only asks for rows further on, so ask for the first ones here. */
+        for (size_t row = 0; row < MOEV_ROWS_AHEAD && row < depth; row++) {
+            moev_prefetch((uintptr_t) panel + row * MOEV_PANEL_COLS);
+        }
         MOEV_CAT(steps_, MOEV_TOKENS)(panel, cols, depth, x, x_stride, out, out_stride, true);
     } else {
         MOEV_CAT(steps_, MOEV_TOKENS)(panel, cols, depth, x, x_stride, out, out_stride, false);

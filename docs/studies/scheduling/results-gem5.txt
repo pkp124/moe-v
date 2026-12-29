@@ -277,3 +277,20 @@ start_apart.c on 1n1w and 2n2w, multiply-adds per 100 cycles with 1, 8 and 32 to
 
 layer_speed.c of studies/float-parts on 8n8w, with weights of its own for each expert, cycles
    starts 0 apart: 7667654   10368 apart: 5689904
+
+start_apart.c on 8n8w, more block sizes, starts 10368 apart, million cycles (another run)
+   tokens 1:  8 kB 0.578   32 kB 0.572   whole panel 0.576
+   tokens 8:  64 kB 1.117   whole panel 1.273
+   tokens 32: 8 kB 1.991
+
+The results of start_apart.c and layer_speed.c above come from kernels that did not prefetch the
+first rows of a block. With kernels that do, in cycles:
+start_apart.c on 8n8w, blocks of 16384 bytes
+   tokens 1:  starts 0 apart: 953923   10368 apart: 566008
+   tokens 8:  starts 0 apart: 1327077  10368 apart: 722952
+   tokens 32: starts 0 apart: 2699785  10368 apart: 1976068
+layer_speed.c, with weights of its own for each expert
+   1n1w, kernels as before: starts 0 apart: 9878809   10368 apart: 10381355
+   1n1w:                    starts 0 apart: 9587457   10368 apart: 9679205
+   8n8w:                    starts 0 apart: 8590444   10368 apart: 5605192
+layer_speed.c, with shared weights: 1n: 19579312   1w: 15925668   1n1w: 9218776

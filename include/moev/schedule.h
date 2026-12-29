@@ -100,7 +100,7 @@ typedef struct {
     void *state; /* passed to next_task, which must reset it itself before each run */
 } moev_schedule;
 
-/* Mixed order (ADR 0013) and starts a little over 2 kB apart (ADR 0019), for harts whose fast
+/* Mixed order (ADR 0013) and starts a little over 10 kB apart (ADR 0019), for harts whose fast
  * memory is a cache. Nothing is fetched ahead here, because the kernels do that themselves (ADR
  * 0016). */
 extern const moev_schedule moev_default_schedule;

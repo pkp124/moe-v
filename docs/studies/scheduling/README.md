@@ -1,6 +1,6 @@
 # Scheduling, tiling and transfers
 
-The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md) [ADR 0017](../../adr/0017-blocks-fit-l1.md) and [ADR 0019](../../adr/0019-start-apart.md).
+The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md), [ADR 0017](../../adr/0017-blocks-fit-l1.md) and [ADR 0019](../../adr/0019-start-apart.md).
 
 | File | What it does |
 | --- | --- |
@@ -27,7 +27,7 @@ moev_add_firmware_test(block_size SYSTEMS 1n 1w 1n1w 8n8w)
 moev_add_firmware_test(start_apart SYSTEMS 1n1w 2n2w 8n8w)
 ```
 
-`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. `start_apart.c` has its settings at the top as well, and runs one case at a time. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
+`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. `start_apart.c` has its settings at the top as well, and runs one case at a time. The whole layer on 8 + 8 cores is `layer_speed.c` in [float-parts](../float-parts/README.md), built with `OWN_WEIGHTS=1`. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
 
 ## What the model assumes
 
