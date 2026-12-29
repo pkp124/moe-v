@@ -1,0 +1,16 @@
+/* Kernel variants. Applications reach them through moev/kernel.h. */
+#ifndef MOEV_KERNELS_PANEL_I8_H
+#define MOEV_KERNELS_PANEL_I8_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define MOEV_DECLARE_PANEL_I8(name)                                                                \
+    void name(const int8_t *panel, size_t cols, size_t depth, const int8_t *x, size_t x_stride,    \
+              size_t tokens, int32_t *out, size_t out_stride)
+
+MOEV_DECLARE_PANEL_I8(moev_panel_i8_scalar);
+MOEV_DECLARE_PANEL_I8(moev_panel_i8_v256);
+MOEV_DECLARE_PANEL_I8(moev_panel_i8_v1024);
+
+#endif
