@@ -82,7 +82,7 @@ Before the tasks, the cores divide the tokens to choose experts and quantize the
 - A value that is infinite or not a number, or becomes so on the way, makes the layer return an error.
 - Compilers may not merge a multiply and an add on their own (`-ffp-contract=off`).
 
-Against double precision with weights that were not quantized, the error on small random layers is 1% to 2%. The float parts are still scalar code, and slow ([issue 21](https://github.com/pkp124/moe-v/issues/21)). See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
+Against double precision with weights that were not quantized, the error on small random layers is 1% to 2%. The float parts use the vector unit, with one version for every VLEN and a scalar one that gives the same bits. See [ADR 0018](adr/0018-float-parts.md). See also [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
 
 ## Weight layout
 

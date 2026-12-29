@@ -61,7 +61,7 @@
 <figcaption>Prompt of 128 tokens on 8 narrow and 8 wide cores. This comes from a <a href="https://github.com/pkp124/moe-v/blob/main/docs/studies/scheduling/README.md">model of cores and memory</a> with speeds measured on gem5, not from a run of the whole system. It assumes a DMA that fetches one block ahead. Differences below about 0.03 mean nothing.</figcaption>
 </figure>
 <p>The shared list, work stealing and a list per processor are equally fast, so MoeV uses the simplest. <b>Mixed order</b>, which alternates large and small tasks, helps because large ones keep the cores busy while small ones keep the memory busy.</p>
-<p>With the prefetching that is built today, the same model puts the shared list at 1.19. The goal is 1.15, and a real comparison on 16 simulated cores is still to come (<a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a>).</p>
+<p>With the prefetching that is built today, the same model puts the shared list at 1.15, which is just the goal, and a real comparison on 16 simulated cores is still to come (<a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a>).</p>
 
 <h2>Fetch weights before they are needed</h2>
 <p>Order is half of a schedule. The other half is getting the weights there in time.</p>
@@ -80,7 +80,7 @@
 <tr><td><b>One core</b></td><td>The list, in any order</td><td>Kernel, 16 rows ahead</td><td>Built, tested on gem5</td></tr>
 <tr><td><b>Equal cores with caches</b></td><td>Shared list, mixed order</td><td>Kernel, 16 rows ahead</td><td>Built, tested with two cores</td></tr>
 <tr><td><b>Narrow and wide cores with caches</b></td><td>The same. Wide cores take more tasks by themselves</td><td>Kernel, 16 rows ahead</td><td>Built, tested up to two of each</td></tr>
-<tr><td><b>Many cores that share an L2</b></td><td>The same, with each panel cut into blocks that fit a core's share</td><td>Kernel. Space between panels, so that cores don't disturb each other in DRAM</td><td>Cutting is in progress, <a href="https://github.com/pkp124/moe-v/issues/18">issue 18</a>. Space between panels is planned, <a href="https://github.com/pkp124/moe-v/issues/26">issue 26</a></td></tr>
+<tr><td><b>Many cores that share an L2</b></td><td>The same, with each panel cut into blocks that fit half of L1</td><td>Kernel. Space between panels, so that cores don't disturb each other in DRAM</td><td>Cutting is built, and measured on 16 cores. Space between panels is planned, <a href="https://github.com/pkp124/moe-v/issues/26">issue 26</a></td></tr>
 <tr><td><b>Cores with scratchpads and a DMA</b></td><td>Shared list, but each core claims one task ahead</td><td>DMA, one block ahead</td><td>The runtime can claim ahead. The DMA doesn't exist yet</td></tr>
 <tr><td><b>Processors with their own memory</b></td><td>A list per processor, with experts placed near their weights</td><td>Depends on the memory</td><td>Possible with a custom function, not tried</td></tr>
 <tr><td><b>Vector lengths more than 4 times apart, or matrix units</b></td><td>Experts tied to the cores that their weights are stored for</td><td>As above</td><td>The runtime can limit experts to cores. A second layout doesn't exist</td></tr>

@@ -126,7 +126,7 @@ static void exact_layer(const moev_moe *layer, const fixture_case *c, double *y)
         for (size_t e = 0; e < FIXTURE_EXPERTS; e++) {
             double sum = 0.0;
             for (size_t i = 0; i < FIXTURE_WIDTH; i++) {
-                sum += (double) layer->router[e * FIXTURE_WIDTH + i] * (double) x[i];
+                sum += (double) layer->router[i * FIXTURE_EXPERTS + e] * (double) x[i];
             }
             scores[e] = exp(sum);
             total += scores[e];

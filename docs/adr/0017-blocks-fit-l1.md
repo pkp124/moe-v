@@ -63,4 +63,4 @@ Two sizes of block, one for L2 and a smaller one for L1, would add nothing: once
 
 ## Evidence
 
-`block_size.c`, its results and the model are in [studies/scheduling](../studies/scheduling/README.md). It reads inputs in place. The layer first copies the inputs of each token, which costs up to 15% on a wide core ([issue 21](https://github.com/pkp124/moe-v/issues/21)).
+`block_size.c`, its results and the model are in [studies/scheduling](../studies/scheduling/README.md). It reads inputs in place. The layer first copies the inputs of each token, which cost up to 15% on a wide core until [ADR 0018](0018-float-parts.md).

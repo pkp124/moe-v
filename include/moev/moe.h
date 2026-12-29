@@ -38,7 +38,7 @@ typedef struct {
     size_t hidden; /* at least 1 */
     uint32_t num_experts;
     uint32_t experts_per_token; /* 1 to num_experts */
-    const float *router;        /* router[expert * width + input] */
+    const float *router;        /* router[input * num_experts + expert] */
     const moev_expert *experts;
 } moev_moe;
 

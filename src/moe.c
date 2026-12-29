@@ -1,6 +1,6 @@
 #include "moev/moe.h"
 
-#include "float_math.h"
+#include "kernels/float_ops.h"
 #include "moev/matmul.h"
 
 #include <stdatomic.h>
@@ -127,42 +127,18 @@ static moev_status check(const moev_moe_pass *pass)
     return MOEV_OK;
 }
 
-/* False if any value is infinite or not a number. The run then ends with
- * MOEV_ERR_RANGE. */
-static bool check_range(struct moev_moe_state *s, const float *x, size_t count)
+/* What a hart uses for the float parts. */
+static const moev_float_ops *float_ops(void)
 {
-    float zero = 0.0f;
-    for (size_t i = 0; i < count; i++) {
-        zero += x[i] * 0.0f; /* infinity * 0 is not a number */
-    }
-    if (zero == 0.0f) {
-        return true;
-    }
-    atomic_store_explicit(&s->out_of_range, 1, memory_order_relaxed);
-    return false;
+    return moev_float_ops_for_vlen(moev_hart_vlen());
 }
 
-/* Turns a row into int8 and returns its scale. */
-static float quantize(struct moev_moe_state *s, const float *x, size_t count, int8_t *out)
+/* Ends the run with MOEV_ERR_RANGE if a value was infinite or not a number. */
+static void check_range(struct moev_moe_state *s, bool finite)
 {
-    bool in_range = check_range(s, x, count);
-    float largest = 0.0f;
-    for (size_t i = 0; i < count; i++) {
-        float size = x[i] < 0.0f ? -x[i] : x[i];
-        largest = size > largest ? size : largest;
+    if (!finite) {
+        atomic_store_explicit(&s->out_of_range, 1, memory_order_relaxed);
     }
-    /* Below this limit 127 / largest could overflow. */
-    if (!in_range || largest < 1e-36f) {
-        for (size_t i = 0; i < count; i++) {
-            out[i] = 0;
-        }
-        return 0.0f;
-    }
-    float inverse = 127.0f / largest;
-    for (size_t i = 0; i < count; i++) {
-        out[i] = (int8_t) moev_round(x[i] * inverse);
-    }
-    return largest / 127.0f;
 }
 
 /* Finds the experts with the highest scores. Between equal scores, the expert
@@ -170,22 +146,10 @@ static float quantize(struct moev_moe_state *s, const float *x, size_t count, in
 static void choose_experts(struct moev_moe_state *s, const moev_moe *layer, const float *x,
                            float *softmax, uint32_t *chosen, float *scores)
 {
-    float largest = 0.0f;
-    for (uint32_t e = 0; e < layer->num_experts; e++) {
-        const float *weights = layer->router + e * layer->width;
-        float sum = 0.0f;
-        for (size_t i = 0; i < layer->width; i++) {
-            sum += weights[i] * x[i];
-        }
-        softmax[e] = sum;
-        largest = e == 0 || sum > largest ? sum : largest;
-    }
-    check_range(s, softmax, layer->num_experts);
-    float total = 0.0f;
-    for (uint32_t e = 0; e < layer->num_experts; e++) {
-        softmax[e] = moev_expf(softmax[e] - largest);
-        total += softmax[e];
-    }
+    const moev_float_ops *ops = float_ops();
+    ops->route(layer->router, layer->num_experts, layer->width, x, softmax);
+    check_range(s, ops->all_finite(softmax, layer->num_experts));
+    float total = ops->softmax(softmax, layer->num_experts);
 
     /* `chosen` is kept with the highest score first while experts are added. */
     uint32_t count = 0;
@@ -232,7 +196,8 @@ static void route(const moev_moe_pass *pass, uint32_t hart)
     for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
         const float *x = pass->x + t * layer->width;
         size_t first = t * layer->experts_per_token;
-        s->input_scales[t] = quantize(s, x, layer->width, s->inputs + t * layer->width);
+        check_range(s, float_ops()->quantize(x, layer->width, s->inputs + t * layer->width,
+                                             &s->input_scales[t]));
         choose_experts(s, layer, x, s->softmax + (size_t) hart * layer->num_experts,
                        s->chosen + first, s->scores + first);
     }
@@ -262,14 +227,13 @@ static uint32_t add_tasks(struct moev_moe_state *s, uint32_t count, uint32_t exp
 static void run_middle(const moev_moe_pass *pass, uint32_t expert)
 {
     const size_t hidden = pass->layer->hidden;
+    const moev_float_ops *ops = float_ops();
     struct moev_moe_state *s = pass->state;
     for (size_t row = s->first_row[expert]; row < s->first_row[expert + 1]; row++) {
         float *gate = s->gate + row * hidden;
-        const float *up = s->up + row * hidden;
-        for (size_t i = 0; i < hidden; i++) {
-            gate[i] *= up[i];
-        }
-        s->middle_scales[row] = quantize(s, gate, hidden, s->middle + row * hidden);
+        ops->multiply(gate, s->up + row * hidden, hidden);
+        check_range(s,
+                    ops->quantize(gate, hidden, s->middle + row * hidden, &s->middle_scales[row]));
     }
 }
 
@@ -297,8 +261,8 @@ static void multiply(const moev_moe_pass *pass, const moev_block *block, size_t 
             stride = hidden;
         } else {
             for (size_t i = 0; i < count; i++) {
-                __builtin_memcpy(gathered + i * depth, s->inputs + token[row + i] * width + first,
-                                 depth);
+                float_ops()->copy(gathered + i * depth, s->inputs + token[row + i] * width + first,
+                                  depth);
             }
         }
         /* The runtime makes blocks that fit in L1, so later batches find the
@@ -315,6 +279,7 @@ static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols
     const moev_moe *layer = pass->layer;
     const moev_expert *expert = &layer->experts[task->expert];
     struct moev_moe_state *s = pass->state;
+    const moev_float_ops *ops = float_ops();
     const task_args *args = task->args;
     const size_t first_col = (size_t) args->panel * MOEV_PANEL_COLS;
     const moev_linear_i8 *m = args->matrix == GATE ? &expert->gate
@@ -327,10 +292,9 @@ static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols
         float input_scale =
             args->matrix == DOWN ? s->middle_scales[row] : s->input_scales[s->row_token[row]];
         float *dst = out + row * m->weights.cols + first_col;
-        for (size_t c = 0; c < cols; c++) {
-            float value =
-                (float) sums[i * MOEV_PANEL_COLS + c] * (input_scale * m->scales[first_col + c]);
-            dst[c] = args->matrix == GATE ? moev_silu(value) : value;
+        ops->scale(sums + i * MOEV_PANEL_COLS, m->scales + first_col, input_scale, cols, dst);
+        if (args->matrix == GATE) {
+            ops->silu(dst, cols);
         }
     }
 }
@@ -420,6 +384,7 @@ static moev_status group(moev_moe_pass *pass)
 static void merge(const moev_moe_pass *pass, uint32_t hart)
 {
     const moev_moe *layer = pass->layer;
+    const moev_float_ops *ops = float_ops();
     struct moev_moe_state *s = pass->state;
 
     for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
@@ -430,11 +395,9 @@ static void merge(const moev_moe_pass *pass, uint32_t hart)
         for (uint32_t k = 0; k < layer->experts_per_token; k++) {
             size_t i = t * layer->experts_per_token + k;
             const float *down = s->down + s->chosen_row[i] * layer->width;
-            for (size_t c = 0; c < layer->width; c++) {
-                y[c] += s->scores[i] * down[c];
-            }
+            ops->add_scaled(y, down, s->scores[i], layer->width);
         }
-        check_range(s, y, layer->width);
+        check_range(s, ops->all_finite(y, layer->width));
     }
 }
 

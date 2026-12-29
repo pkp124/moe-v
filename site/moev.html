@@ -202,7 +202,8 @@ memory:
 <tr><td>Runtime with a shared list and replaceable schedules</td><td>Built. Tested on six systems, from one core to two of each kind</td></tr>
 <tr><td>A whole MoE layer, and a small model of two such layers</td><td>Built. Same bits on x86, QEMU and gem5. Random weights, no attention</td></tr>
 <tr><td>Prefetching weights inside the kernels</td><td>Built. On gem5, a test with one token on two cores went from 1.19 to 0.36 million cycles, compared with fetching one block ahead</td></tr>
-<tr><td>Cutting panels that don't fit in a core's fast memory</td><td>In progress, <a href="https://github.com/pkp124/moe-v/issues/18">issue 18</a></td></tr>
+<tr><td>Cutting panels that don't fit in a core's fast memory</td><td>Built. Blocks fill half of L1. On gem5, one narrow and one wide core take 18% less time with 32 tokens (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0017-blocks-fit-l1.md">ADR 0017</a>)</td></tr>
+<tr><td>Vector code for the router, SiLU and other float parts</td><td>Built. On gem5, one token through a layer of OLMoE's size takes 19% to 30% less time (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0018-float-parts.md">ADR 0018</a>)</td></tr>
 <tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a></td></tr>
 <tr><td>Scratchpads filled by a DMA engine</td><td>Designed, not built, <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0011-dma.md">ADR 0011</a></td></tr>
 <tr><td>OLMoE-1B-7B with its real weights, including attention</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/10">issue 10</a> and <a href="https://github.com/pkp124/moe-v/issues/24">issue 24</a></td></tr>

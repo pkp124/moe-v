@@ -21,3 +21,4 @@ Each record covers one decision. It gives the context, compares the options that
 | [0015](0015-schedule-separate.md) | Keep schedules out of the system file | Accepted |
 | [0016](0016-kernels-prefetch.md) | On caches, kernels fetch weights a few rows ahead | Accepted, partly replaced by 0017 |
 | [0017](0017-blocks-fit-l1.md) | On caches, cut weight panels into blocks that fit L1 | Accepted |
+| [0018](0018-float-parts.md) | Vector code for the float parts, one version for every VLEN | Accepted |

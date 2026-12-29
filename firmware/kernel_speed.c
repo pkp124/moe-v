@@ -1,6 +1,8 @@
-/* Times the kernel that each hart uses, with the weights in each memory level.
+/* Times the kernel that each hart uses, with the weights in each memory level,
+ * and the float functions, next to the scalar ones, with data in L1.
  * Harts take turns, so each one is timed alone. */
 #include "baremetal.h"
+#include "kernels/float_ops.h"
 #include "moev/kernel.h"
 #include "moev/panels.h"
 #include "moev_platform.h"
@@ -76,6 +78,59 @@ static void time_kernel(uint32_t hart)
     }
 }
 
+enum { VALUES = 1024, EXPERTS = 64, INPUTS = 32, REPEATS = 5 };
+
+static float x[VALUES];
+static float y[VALUES];
+static float router[EXPERTS * INPUTS];
+
+static void print_cycles(const char *what, uint64_t cycles, size_t values)
+{
+    uint64_t hundredths = cycles * 100 / values;
+    print_text("  ");
+    print_text(what);
+    print_text(": cycles per value ");
+    print_number(hundredths / 100);
+    print_text(hundredths % 100 < 10 ? ".0" : ".");
+    print_number(hundredths % 100);
+    print_text("\n");
+}
+
+/* Repeats a call and keeps the last time, when code and data are in L1. */
+#define MOEV_TIME(what, values, call)                                                              \
+    do {                                                                                           \
+        uint64_t cycles = 0;                                                                       \
+        for (int i = 0; i < REPEATS; i++) {                                                        \
+            uint64_t start = read_cycles();                                                        \
+            call;                                                                                  \
+            cycles = read_cycles() - start;                                                        \
+        }                                                                                          \
+        print_cycles(what, cycles, values);                                                        \
+    } while (0)
+
+static void time_float_ops(const moev_float_ops *ops)
+{
+    float scale;
+    print_text(ops->name);
+    print_text("\n");
+    for (size_t i = 0; i < VALUES; i++) {
+        x[i] = (float) i * 0.01f - 5.0f;
+        y[i] = 1.0f;
+    }
+    for (size_t i = 0; i < EXPERTS * INPUTS; i++) {
+        router[i] = (float) (i % 7) * 0.1f;
+    }
+    /* One panel at a time, as in the layer. */
+    MOEV_TIME("scale", MOEV_PANEL_COLS, ops->scale(results, x, 0.5f, MOEV_PANEL_COLS, y));
+    MOEV_TIME("silu", MOEV_PANEL_COLS, ops->silu(y, MOEV_PANEL_COLS));
+    MOEV_TIME("quantize", VALUES, ops->quantize(x, VALUES, inputs, &scale));
+    MOEV_TIME("multiply", VALUES, ops->multiply(y, x, VALUES));
+    MOEV_TIME("add_scaled", VALUES, ops->add_scaled(y, x, 0.5f, VALUES));
+    MOEV_TIME("route", EXPERTS * INPUTS, ops->route(router, EXPERTS, INPUTS, x, y));
+    MOEV_TIME("softmax", EXPERTS, ops->softmax(y, EXPERTS));
+    MOEV_TIME("copy", 256, ops->copy(weights, inputs, 256));
+}
+
 int hart_main(uint32_t hart)
 {
     if (hart == 0) {
@@ -92,6 +147,10 @@ int hart_main(uint32_t hart)
     while (turn != hart) {
     }
     time_kernel(hart);
+    time_float_ops(moev_float_ops_for_vlen(moev_hart_vlen()));
+    if (hart == 0) {
+        time_float_ops(&moev_float_ops_scalar);
+    }
     turn++;
     return 0;
 }

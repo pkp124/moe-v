@@ -15,6 +15,7 @@ moev_add_firmware_test(schedule_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(layer_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(model_check SYSTEMS ${all_systems})
 moev_add_firmware_test(kernel_speed SYSTEMS 1n1w)
+target_include_directories(kernel_speed_1n1w PRIVATE "${PROJECT_SOURCE_DIR}/src")
 
 # These run what the tests for Linux run.
 function(moev_share_test_sources target)
