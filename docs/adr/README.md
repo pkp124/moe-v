@@ -1,0 +1,18 @@
+# Architecture decision records
+
+Each record covers one decision: its context, the choice and what follows from it. To change an accepted decision, add a new record that replaces it.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-target-cores.md) | Target VLEN 256 and 1024 cores, RVV only | Accepted |
+| [0002](0002-shared-weight-layout.md) | One copy of the weights in 64-wide panels | Accepted |
+| [0003](0003-shared-task-queue.md) | Pinned workers and one shared task queue | Accepted |
+| [0004](0004-bare-metal-gem5-qemu.md) | Run bare metal on gem5, with QEMU for quick checks | Accepted |
+| [0005](0005-kernel-interface.md) | Small kernel interface, handwritten RVV first | Accepted |
+| [0006](0006-models.md) | A synthetic model first, then OLMoE-1B-7B | Accepted |
+| [0007](0007-separate-repository.md) | Keep MoeV in its own repository | Accepted |
+| [0008](0008-system-description.md) | Extend riscv's YAML as the system description | Accepted |
+| [0009](0009-memory-levels.md) | Caches first, scratchpads later | Accepted |
+| [0010](0010-first-system.md) | Start with one core, then one of each VLEN | Accepted |
+| [0011](0011-dma.md) | Non-coherent DMA engines and one system address map | Accepted |
+| [0012](0012-ids.md) | Explicit processor, core and memory ids | Accepted |
