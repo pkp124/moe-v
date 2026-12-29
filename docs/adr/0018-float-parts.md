@@ -27,8 +27,8 @@ flowchart LR
 
 | Option | VLEN 256 | VLEN 1024 | Against |
 | --- | --- | --- | --- |
-| `[expert][input]`, as before, with strided loads | 33, then 30 | 13, then 9.0 | Every weight is in another cache line |
-| **`[input][expert]`, with prefetching** | 1.1, then 0.9 | 1.0, then 0.6 | The model converter has to transpose the router |
+| `[expert][input]`, as before, with strided loads | 33, then 30 | 13, then 8.7 | Every weight is in another cache line |
+| **`[input][expert]`, with prefetching** | 1.0, then 0.8 | 1.0, then 0.5 | The model converter has to transpose the router |
 
 ## Decision
 

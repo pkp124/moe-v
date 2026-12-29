@@ -2,13 +2,26 @@
 
 The evidence for [ADR 0018](../../adr/0018-float-parts.md), measured on gem5 26.0.
 
-`layer_speed.c` is a bare-metal program that computes one token with the shape of an OLMoE layer: 2048 inputs, 1024 hidden values, 64 experts and 8 of them active. To run it, copy it to `firmware/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
+| Bare-metal program | What it times |
+| --- | --- |
+| `layer_speed.c` | One token through a layer with the shape of OLMoE's: 2048 inputs, 1024 hidden values, 64 experts and 8 of them active |
+| `router_layout.c` | The router with both layouts, and with prefetching |
+| `copy_cost.c` | An int8 panel with its inputs copied or read in place |
+
+To run them, copy them to `firmware/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
 
 ```cmake
 moev_add_firmware_test(layer_speed SYSTEMS 1n 1w 1n1w)
+moev_add_firmware_test(router_layout SYSTEMS 1n 1w)
+moev_add_firmware_test(copy_cost SYSTEMS 1n 1w)
 foreach(system IN ITEMS 1n 1w 1n1w)
   target_link_libraries(layer_speed_${system} PRIVATE MoeV::moe)
 endforeach()
+foreach(system IN ITEMS 1n 1w)
+  target_include_directories(router_layout_${system} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(copy_cost_${system} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+endforeach()
+set_source_files_properties(router_layout.c PROPERTIES COMPILE_OPTIONS -march=rv64gcv)
 ```
 
 ## Whole layer, one token
@@ -40,7 +53,7 @@ Cycles for each value, with data in L1. `kernel_speed` prints these in every run
 
 ## LMUL
 
-Cycles for each value with early versions of three functions. The best LMUL is the same for both lengths, or close to it.
+Cycles for each value with early versions of three functions, from throwaway code that is not kept here. The best LMUL is the same for both lengths, or close to it.
 
 | Function | VLEN | LMUL 1 | 2 | 4 | 8 |
 | --- | --- | --- | --- | --- | --- |
@@ -59,11 +72,11 @@ Cycles for each weight, with 64 experts and 2048 inputs. The first number is wit
 
 | Layout | VLEN 256 | VLEN 1024 |
 | --- | --- | --- |
-| `[expert][input]`, strided loads | 33, 30 | 13, 9.0 |
-| `[input][expert]` | 9.8, 4.0 | 5.8, 0.9 |
-| `[input][expert]`, prefetch 2 rows (512 bytes) ahead | 1.7, 0.9 | 1.6, 0.6 |
-| **`[input][expert]`, prefetch 4 rows (1 kB) ahead** | 1.1, 0.9 | 1.0, 0.6 |
-| `[input][expert]`, prefetch 16 rows (4 kB) ahead | 1.1, 0.9 | 1.0, 0.6 |
+| `[expert][input]`, strided loads | 33, 30 | 13, 8.7 |
+| `[input][expert]` | 9.7, 4.0 | 5.8, 0.7 |
+| `[input][expert]`, prefetch 2 rows (512 bytes) ahead | 1.6, 0.8 | 1.6, 0.5 |
+| **`[input][expert]`, prefetch 4 rows (1 kB) ahead** | 1.0, 0.8 | 1.0, 0.5 |
+| `[input][expert]`, prefetch 16 rows (4 kB) ahead | 1.1, 0.8 | 1.0, 0.5 |
 
 ## Copying inputs
 
@@ -71,8 +84,8 @@ Million cycles for a panel of 128 kB in blocks of 16 kB, with 32 tokens:
 
 | Inputs | VLEN 256 | VLEN 1024 |
 | --- | --- | --- |
-| Read in place | 0.944 | 0.455 |
-| Copied with scalar code | 0.995 | 0.499 |
-| Copied with vector code | 0.945 | 0.435 |
+| Read in place | 0.926 | 0.430 |
+| Copied with scalar code | 0.976 | 0.477 |
+| Copied with vector code | 0.926 | 0.415 |
 
 On the wide core, copying is faster than reading in place. The likely reason is that the copy puts the inputs of 8 tokens next to each other, so they don't push each other out of L1.

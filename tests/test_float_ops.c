@@ -50,7 +50,7 @@ static void fill(float *x, size_t count, int kind)
         } else if (kind == TINY) {
             x[i] = from_bits(bits & 0x807fffff);
         } else if (kind == SMALL_ROW) {
-            x[i] = random_float(9e-37f); /* below MOEV_SMALLEST_ROW */
+            x[i] = random_float(9e-37f);
         } else if (kind == EDGES) {
             x[i] = edges[bits % (sizeof edges / sizeof edges[0])];
         } else {
@@ -141,6 +141,9 @@ static void test_quantize(size_t n, int kind)
         }
         x[n / 2] = -127.0f;
     }
+    if (kind == SMALL_ROW && n % 2) {
+        x[n / 2] = MOEV_SMALLEST_ROW; /* just large enough */
+    }
     bool finite = scalar->quantize(x, n, expected, &expected_scale);
     CHECK(finite == (kind < FIRST_BAD || n == 0), "%zu values, kind %d", n, kind);
     CHECK(ops->quantize(x, n, got, &scale) == finite, "%zu values, kind %d", n, kind);
@@ -176,17 +179,17 @@ static void test_scale_and_copy(size_t n)
     }
 }
 
-static void test_route(size_t experts)
+static void test_route(size_t experts, int kind)
 {
     static float router[MAX * WIDTH];
     float x[WIDTH];
     static pair p;
-    fill(router, experts * WIDTH, ORDINARY);
-    fill(x, WIDTH, ORDINARY);
+    fill(router, experts * WIDTH, kind);
+    fill(x, WIDTH, kind);
     fill_pair(&p, MAX, ORDINARY);
     scalar->route(router, experts, WIDTH, x, p.expected);
     ops->route(router, experts, WIDTH, x, p.got);
-    check_pair(&p, experts, true, "route", 0);
+    check_pair(&p, experts, true, "route", kind);
 
     /* The order of the inputs and experts, against the definition. */
     size_t e = experts / 2;
@@ -194,7 +197,8 @@ static void test_route(size_t experts)
     for (size_t i = 0; i < WIDTH; i++) {
         sum += router[i * experts + e] * x[i];
     }
-    CHECK(experts == 0 || same_bits(&sum, &p.got[e], sizeof sum), "expert %zu of %zu", e, experts);
+    CHECK(experts == 0 || isnan(sum) || same_bits(&sum, &p.got[e], sizeof sum),
+          "expert %zu of %zu, kind %d", e, experts, kind);
 }
 
 /* Every 4099th float, so that all exponents and both signs are covered. */
@@ -228,7 +232,9 @@ int main(int argc, char **argv)
             test_quantize(n, kind);
         }
         test_scale_and_copy(n);
-        test_route(n);
+        for (int kind = 0; kind < FIRST_BAD; kind++) {
+            test_route(n, kind);
+        }
     }
     test_whole_range();
     return EXIT_SUCCESS;

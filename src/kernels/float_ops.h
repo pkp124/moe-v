@@ -47,7 +47,7 @@ extern const moev_float_ops moev_float_ops_scalar;
 extern const moev_float_ops moev_float_ops_rvv; /* only in builds with RVV */
 
 /* The fastest version for a hart whose vectors have `vlen` bits, or 0 for a hart
- * without them. */
+ * without them. The vector version needs at least 128. */
 const moev_float_ops *moev_float_ops_for_vlen(unsigned vlen);
 
 #endif
