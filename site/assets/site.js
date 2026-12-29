@@ -80,6 +80,7 @@ export function player(figure, { steps, render, say, ms = 2200, start = 0 }) {
     clearInterval(timer);
     timer = 0;
     go.textContent = "Play";
+    text.setAttribute("aria-live", "polite");
   };
   const move = (to) => {
     at = Math.max(0, Math.min(steps - 1, to));
@@ -92,6 +93,7 @@ export function player(figure, { steps, render, say, ms = 2200, start = 0 }) {
     fresh = false;
     timer = setInterval(() => move(at + 1), ms);
     go.textContent = "Pause";
+    text.setAttribute("aria-live", "off"); // or a screen reader never stops
   };
   back.onclick = () => ((fresh = false), stop(), move(at - 1));
   next.onclick = () => ((fresh = false), stop(), move(at + 1));

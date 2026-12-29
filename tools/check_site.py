@@ -53,7 +53,7 @@ def main():
                     problems.append(f"{name}: {link} is not https")
             elif file and not (SITE / file).exists():
                 problems.append(f"{name}: {link} doesn't exist")
-            elif anchor and anchor not in pages[file or name].ids:
+            elif anchor and (file or name) in pages and anchor not in pages[file or name].ids:
                 problems.append(f"{name}: {link} has no such anchor")
 
     print("\n".join(problems) or f"{len(pages)} pages, no problems")

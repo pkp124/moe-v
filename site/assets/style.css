@@ -142,6 +142,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .gantt .shade { position: absolute; top: 0; bottom: 0; right: 0; background: var(--bg); opacity: 0.86; }
 .gantt .mark { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--ink); }
 
+@media (max-width: 480px) { svg text { font-size: 18px; } svg .s { font-size: 16px; } }
 @media (max-width: 760px) {
   .hero.split > div { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   figure { padding: 14px; margin-left: -6px !important; margin-right: -6px !important; }

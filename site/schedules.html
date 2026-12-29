@@ -36,7 +36,7 @@
 <div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
 <figcaption>A small model in your browser that counts arithmetic only. It ignores memory and the time to take a task. The plan believes that a wide core is 2.4 times as fast, which is what gem5 measured with weights in L1.</figcaption>
 </figure>
-<p>Two things stand out. Handing out whole experts wastes the most time, because one busy expert keeps its core working long after the others are done. And a plan is only as good as its guess. The shared list needs no guess: a core that is slower than expected simply comes back later for its next task.</p>
+<p>Two things stand out. With the uneven prompt that it starts with, handing out whole experts wastes the most time, because one busy expert keeps its core working long after the others are done. And a plan is only as good as its guess. The shared list needs no guess: a core that is slower than expected simply comes back later for its next task.</p>
 
 <h2>The patterns</h2>
 <div class="scroll big wide" tabindex="0"><table>
@@ -71,7 +71,7 @@
 <div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
 <figcaption>An idealized picture. Numbers count the time to compute one block as 1. The second method needs fast memory for two blocks, the third only for a few rows.</figcaption>
 </figure>
-<p>MoeV first tried the second method on caches, and it disappointed. Two blocks filled the whole L2 cache, so each new block pushed out the one that was needed next. The third method took a third of the time for one token, and it is now the default on caches (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0016-kernels-prefetch.md">ADR 0016</a>). On a scratchpad nothing is pushed out by surprise, so there the plan is still one block ahead.</p>
+<p>MoeV first tried the second method on caches, and it disappointed. Two blocks filled the whole L2 cache, so each new block pushed out the one that was needed next. With one token on two cores, the third method took a third of the time. On 16 cores it still saved about a third. It is now the default on caches (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0016-kernels-prefetch.md">ADR 0016</a>). On a scratchpad nothing is pushed out by surprise, so there the plan is still one block ahead.</p>
 
 <h2>Which schedule for which platform?</h2>
 <div class="scroll big wide" tabindex="0"><table>

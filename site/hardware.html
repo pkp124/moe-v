@@ -17,10 +17,10 @@
 <p>The arithmetic of an MoE model is simple. Getting the right weights to the right core in time is not.</p>
 </div></header>
 <main id="main">
-<h2>One expert is larger than every cache</h2>
+<h2>One expert is larger than a core's caches</h2>
 <p>Take OLMoE-1B-7B, the model that MoeV works towards. An expert has three matrices of 2,048 by 1,024. With one byte per weight, called <b>int8</b>, that is 6.3 MB. A layer has 64 experts, and the model has 16 layers, so all experts together take 6.4 GB.</p>
 <figure>
-<svg viewBox="0 0 480 292" role="img" aria-label="Memory levels from small and fast to large and slow. One expert is larger than every cache.">
+<svg viewBox="0 0 480 292" role="img" aria-label="Memory levels from small and fast to large and slow. One expert is larger than each of these caches.">
 <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
 <rect x="175.0" y="6" width="130" height="46" rx="6" class="b"/>
 <text x="240" y="26" class="t bold ">Registers</text>
@@ -29,7 +29,7 @@
 <text x="240" y="84" class="t bold ">L1, 32 kB</text>
 <text x="240" y="102" class="t s ">0.5% of an expert</text>
 <path d="M240 63L240 53" class="l " marker-end="url(#a1)"/>
-<rect x="110.0" y="122" width="260" height="46" rx="6" class="b"/>
+<rect x="105.0" y="122" width="270" height="46" rx="6" class="b"/>
 <text x="240" y="142" class="t bold ">L2, 256 to 512 kB</text>
 <text x="240" y="160" class="t s ">4% to 8% of an expert</text>
 <path d="M240 121L240 111" class="l " marker-end="url(#a1)"/>
@@ -42,10 +42,10 @@
 <text x="240" y="276" class="t s on">all 6.4 GB of experts</text>
 <path d="M240 237L240 227" class="l " marker-end="url(#a1)"/>
 </svg>
-<figcaption>Memory of the systems that MoeV simulates. Each level is larger and slower than the one above it.</figcaption>
+<figcaption>Memory of the <a href="https://github.com/pkp124/moe-v/tree/main/systems">systems that MoeV is tested on</a>, with up to four cores. Each level is larger and slower than the one above it.</figcaption>
 </figure>
 
-<p>A token uses 8 experts in each of 16 layers. That is 805 MB of weights for a single token, and the next token may want others. At 11 GB per second, which is what 16 simulated cores reach together, fetching them takes at least 73 milliseconds, however fast the cores are.</p>
+<p>A token uses 8 experts in each of 16 layers. That is 805 MB of weights for a single token, and the next token may want others. At 11 GB per second, which is what a simulated system with 16 cores reaches, fetching them takes at least 73 milliseconds, however fast the cores are.</p>
 <p class="key">When a model writes one token at a time, its speed is set by memory. Faster arithmetic doesn't help until the weights arrive sooner.</p>
 
 <h2>Waiting for weights, measured</h2>
@@ -55,7 +55,7 @@
 <div class="pair"><div><h3>Load weights when needed</h3><div class="bars"><div><span>Narrow, L1</span><i class="" style="width:66.6%"></i><span>3.73</span></div><div><span>Narrow, L2</span><i class="" style="width:35.9%"></i><span>2.01</span></div><div><span>Narrow, L3</span><i class="" style="width:15.4%"></i><span>0.86</span></div><div><span>Narrow, DRAM</span><i class="" style="width:6.6%"></i><span>0.37</span></div><div><span>Wide, L1</span><i class="w" style="width:98.4%"></i><span>5.51</span></div><div><span>Wide, L2</span><i class="w" style="width:43.2%"></i><span>2.42</span></div><div><span>Wide, L3</span><i class="w" style="width:16.6%"></i><span>0.93</span></div><div><span>Wide, DRAM</span><i class="w" style="width:7.0%"></i><span>0.39</span></div></div>
 </div><div><h3>Ask for them 16 rows early</h3><div class="bars"><div><span>Narrow, L1</span><i class="" style="width:57.0%"></i><span>3.19</span></div><div><span>Narrow, L2</span><i class="" style="width:57.1%"></i><span>3.20</span></div><div><span>Narrow, L3</span><i class="" style="width:57.5%"></i><span>3.22</span></div><div><span>Narrow, DRAM</span><i class="" style="width:54.8%"></i><span>3.07</span></div><div><span>Wide, L1</span><i class="w" style="width:75.7%"></i><span>4.24</span></div><div><span>Wide, L2</span><i class="w" style="width:76.4%"></i><span>4.28</span></div><div><span>Wide, L3</span><i class="w" style="width:76.4%"></i><span>4.28</span></div><div><span>Wide, DRAM</span><i class="w" style="width:62.3%"></i><span>3.49</span></div></div>
 </div></div>
-<figcaption>Measured on the gem5 simulator with one token. <a href="https://github.com/pkp124/moe-v/blob/main/docs/studies/scheduling/results-gem5.txt">Source data</a>. Asking early costs a little when the weights are already in L1, and gains up to nine times when they are not.</figcaption>
+<figcaption>Measured on the gem5 simulator with one token. <a href="https://github.com/pkp124/moe-v/blob/main/docs/studies/scheduling/results-gem5.txt">Source data</a>. Asking early costs 14% to 23% when the weights are already in L1, and makes the cores 8 to 9 times as fast when the weights are in DRAM.</figcaption>
 </figure>
 <p>Asking for data before it is needed is called <b>prefetching</b>. It works because a core can wait for many pieces at once, if it knows which ones. An MoE model knows them only after routing.</p>
 
@@ -74,7 +74,7 @@
 <p>Some chips combine both. The <a href="https://cdn-resource.spacemit.com/file/chip/K3/k3_datasheet_en.pdf">SpacemiT K3</a> has eight cores with VLEN 256 and eight with VLEN 1024. MoeV calls them <b>narrow</b> and <b>wide</b>. This brings three problems:</p>
 <ul>
 <li><b>Threads can't move.</b> A program that is using vector registers can't continue on a core whose registers have another size.</li>
-<li><b>Speed is hard to predict.</b> A wide core has four times the bits, but in simulation it was 1.7 times as fast with weights in L1, and 3 times as fast with weights in DRAM. The code has improved since, and the ratios have changed with it.</li>
+<li><b>Speed is hard to predict.</b> A wide core has four times the bits, but in the first chart above it is only 1.5 times as fast with weights in L1, and hardly faster with weights in DRAM. With 8 tokens at once it is 2.4 times as fast from L1.</li>
 <li><b>Weights want a layout.</b> Fast code needs weights ordered in memory to suit the registers. Two kinds of registers seem to ask for two copies.</li>
 </ul>
 

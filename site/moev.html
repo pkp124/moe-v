@@ -109,7 +109,7 @@
 <rect x="408.25" y="170" width="14.25" height="60" rx="2" class="b"/>
 <rect x="425.5" y="170" width="14.25" height="60" rx="2" class="b"/>
 <rect x="442.75" y="170" width="14.25" height="60" rx="2" class="b"/>
-<text x="240" y="264" class="t s">Yellow is one task: 64 columns, for all tokens of this expert</text>
+<text x="240" y="264" class="t s">Yellow is one task: 64 columns of weights</text>
 </svg>
 <figcaption>In OLMoE, gate and up have 16 panels each and down has 32. The picture shows half of them.</figcaption>
 </figure>
@@ -143,11 +143,11 @@
 <figcaption>Down tasks wait until the gate and up tasks of the same expert are done.</figcaption>
 </figure>
 
-<p>Taking a task means adding 1 to a shared counter, which costs less than 100 cycles even with 16 cores asking at once. A task takes tens of thousands. <a href="schedules.html">The next page</a> lets you try this schedule against others.</p>
+<p>Taking a task means adding 1 to a shared counter, which took less than 100 cycles on gem5, even with 16 cores asking at once. Most tasks take tens of thousands. <a href="schedules.html">The next page</a> lets you try this schedule against others.</p>
 
 <h2>Store the weights once</h2>
 <p>Weights lie in panels that are 64 columns wide, on every system. Narrow cores combine registers to cover a row, and wide cores use part of one, as <a href="hardware.html">shown before</a>. This works without waste while the largest VLEN is at most four times the smallest.</p>
-<p>It has a price. A wide core would be faster with panels of 128 columns: with 64 it loses 14% of its speed with weights in L1, and 28% in L2. The project chose to pay that, because the alternative is a second copy of the weights (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0002-shared-weight-layout.md">ADR 0002</a>).</p>
+<p>It has a price. A wide core would be faster with panels of 128 columns: with 64 it lost 14% of its speed with weights in L1, and 28% in L2. That was measured on gem5 with 8 tokens, before kernels prefetched their weights. With a hardware prefetcher it was 13% and 6%. The project chose to pay that, because the alternative is a second copy of the weights (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0002-shared-weight-layout.md">ADR 0002</a>).</p>
 
 <h2>The same bits on every system</h2>
 <p>Computers round when they add fractions, so the order of additions can change the last digits. MoeV avoids that:</p>
@@ -201,7 +201,7 @@ memory:
 <tr><td>Kernels for VLEN 256 and 1024, and plain C as reference</td><td>Built. Results match exactly on QEMU and gem5</td></tr>
 <tr><td>Runtime with a shared list and replaceable schedules</td><td>Built. Tested on six systems, from one core to two of each kind</td></tr>
 <tr><td>A whole MoE layer, and a small model of two such layers</td><td>Built. Same bits on x86, QEMU and gem5. Random weights, no attention</td></tr>
-<tr><td>Prefetching weights inside the kernels</td><td>Built. One token went from 1.19 to 0.36 million cycles in a test with two cores</td></tr>
+<tr><td>Prefetching weights inside the kernels</td><td>Built. On gem5, a test with one token on two cores went from 1.19 to 0.36 million cycles, compared with fetching one block ahead</td></tr>
 <tr><td>Cutting panels that don't fit in a core's fast memory</td><td>In progress, <a href="https://github.com/pkp124/moe-v/issues/18">issue 18</a></td></tr>
 <tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a></td></tr>
 <tr><td>Scratchpads filled by a DMA engine</td><td>Designed, not built, <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0011-dma.md">ADR 0011</a></td></tr>

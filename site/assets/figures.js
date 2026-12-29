@@ -190,12 +190,12 @@ const FIGURES = {
       render(at) {
         const rows = range(6).map((e) => {
           const on = chosen.includes(e);
-          const width = at === 0 ? 0 : at === 1 ? ((logits[e] + 1) / 3.2) * 100 : shares[e] * 200;
+          const width = at === 0 ? 0 : at === 1 ? ((logits[e] + 1) / 3.2) * 100 : shares[e] * 140;
           const value =
             at === 0 ? "&nbsp;" : at === 1 ? logits[e].toFixed(1) : at < 4 ? percent(shares[e]) : on ? percent(shares[e] / sum) : "&nbsp;";
           const faded = at > 2 && !on;
           const state = at > 2 ? (on ? "runs" : "skipped") : "";
-          return `<div style="opacity:${faded ? 0.4 : 1};transition:opacity .4s"><span><b>Expert ${e + 1}</b> ${state}</span><i style="width:${Math.min(100, at === 4 && on ? (shares[e] / sum) * 100 : width)}%;background:${at > 2 && on ? "var(--e0)" : "var(--muted)"}"></i><span>${value}</span></div>`;
+          return `<div style="opacity:${faded ? 0.4 : 1};transition:opacity .4s"><span><b>Expert ${e + 1}</b> ${state}</span><i style="width:${at === 4 && on ? (shares[e] / sum) * 140 : width}%;background:${at > 2 && on ? "var(--e0)" : "var(--muted)"}"></i><span>${value}</span></div>`;
         });
         return `<div class="bars">${rows.join("")}</div>`;
       },
@@ -500,6 +500,9 @@ const FIGURES = {
         .join("");
       const html =
         `<p style="margin:0 0 10px"><b>${(longest / 1e6).toFixed(longest < 1e6 ? 3 : 2)} million cycles</b>, ${(longest / run.ideal).toFixed(2)} times the best possible (dashed line)</p>` +
+        (find("load").value === "single"
+          ? `<p><b>Careful:</b> with one token, cores mostly wait for memory, which this model leaves out. On a real system the schedules are then much closer together.</p>`
+          : "") +
         `<div class="gantt">${lanes}</div>` +
         `<h3 style="margin-top:20px">Time compared with the best possible, 1.00</h3><div class="bars">${bars}</div>`;
       if (playing) show(stage, html);

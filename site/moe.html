@@ -91,7 +91,7 @@
 <div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
 <figcaption>Starts with one layer of OLMoE. Each expert has three matrices of 2,048 by the number you choose.</figcaption>
 </figure>
-<p>More experts make the grey bar longer in memory, but not the work per token. That is the point of MoE, and also its price: all those weights have to be stored close enough to be fetched at any moment.</p>
+<p>Add experts, and the layer stores more weights while each token uses as many as before, so the share it uses shrinks. That is the point of MoE, and also its price: all those weights have to be stored close enough to be fetched at any moment.</p>
 
 <h2>Keeping the experts busy</h2>
 <p>Left alone, routers collapse. An expert that is chosen often learns faster, and is then chosen more. When OLMoE was trained without balancing, its first layer soon sent <a href="https://arxiv.org/abs/2409.02060">every token to the same expert</a>. There are three common remedies:</p>
@@ -128,7 +128,7 @@
 <tr><td><b>Mixtral 8x7B</b></td><td>2024</td><td>47B</td><td>13B</td><td>28%<div style="height:8px;background:var(--e0);width:89%"></div></td><td>2 of 8</td><td><a href="https://arxiv.org/abs/2401.04088">paper</a></td></tr>
 <tr><td><b>OLMoE-1B-7B</b></td><td>2024</td><td>6.9B</td><td>1.3B</td><td>19%<div style="height:8px;background:var(--e0);width:60%"></div></td><td>8 of 64</td><td><a href="https://arxiv.org/abs/2409.02060">paper</a></td></tr>
 <tr><td><b>DeepSeek-V3</b></td><td>2024</td><td>671B</td><td>37B</td><td>6%<div style="height:8px;background:var(--e0);width:18%"></div></td><td>8 of 256, plus 1 shared</td><td><a href="https://arxiv.org/abs/2412.19437">paper</a></td></tr>
-<tr><td><b>gpt-oss-120b</b></td><td>2025</td><td>117B</td><td>5.1B</td><td>4%<div style="height:8px;background:var(--e0);width:14%"></div></td><td>4 of 128</td><td><a href="https://www.marktechpost.com/2026/11/08/moe-model-routing-comparison/">comparison</a></td></tr>
+<tr><td><b>gpt-oss-120b</b></td><td>2025</td><td>117B</td><td>5.1B</td><td>4%<div style="height:8px;background:var(--e0);width:14%"></div></td><td>4 of 128</td><td><a href="https://arxiv.org/abs/2508.10925">paper</a>, <a href="https://www.marktechpost.com/2026/11/08/moe-model-routing-comparison/">experts</a></td></tr>
 <tr><td><b>DeepSeek-V4-Pro</b></td><td>2026</td><td>1.6T</td><td>49B</td><td>3%<div style="height:8px;background:var(--e0);width:10%"></div></td><td>6 of 384, plus 1 shared</td><td><a href="https://arxiv.org/abs/2606.19348">paper</a></td></tr>
 <tr><td><b>Kimi K3</b></td><td>2026</td><td>2.8T</td><td>104B</td><td>4%<div style="height:8px;background:var(--e0);width:12%"></div></td><td>16 of 896, plus 2 shared</td><td><a href="https://yzhang.site/assets/pubs/techreport/2026/k3.pdf">paper</a></td></tr>
 </tbody></table></div>
