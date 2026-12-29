@@ -4,9 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  # GitHub deletes a stored gem5 that is not used for 7 days.
+  schedule:
+    - cron: "17 4 * * 1,4"
 
 permissions:
   contents: read
+
+# A new push to a pull request stops the run for the previous one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -23,17 +31,44 @@ jobs:
           sudo apt-get install -y ninja-build clang gcc-14-riscv64-linux-gnu qemu-user
       - run: cmake --workflow --preset ${{ matrix.preset }}
 
-  # Building gem5 takes about an hour, so CI only checks that firmware builds.
-  firmware:
+  # Runs the firmware on systems with one and with several vector lengths. gem5
+  # takes about an hour to build, so it is stored and built again only if its
+  # build script changes or the stored one is gone. Pull requests can use what
+  # main has stored.
+  gem5:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GEM5_DIR: ${{ github.workspace }}/build/simulator
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build clang lld
-      - run: cmake --preset gem5
-      - run: cmake --build --preset gem5
+          sudo apt-get install -y ninja-build clang lld m4 scons python3-dev zlib1g-dev \
+            libgoogle-perftools-dev
+      - name: Build the firmware
+        run: |
+          cmake --preset gem5 -DMOEV_GEM5="$GEM5_DIR/gem5.opt"
+          cmake --build --preset gem5
+      - name: Look for a stored gem5
+        id: stored
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.GEM5_DIR }}/gem5.opt
+          key: gem5-ubuntu-24.04-${{ hashFiles('tools/build_gem5.sh') }}
+      - name: Build gem5
+        if: steps.stored.outputs.cache-hit != 'true'
+        run: tools/build_gem5.sh "$GEM5_DIR"
+      # Before the tests, so that a failing test doesn't cost another build.
+      - name: Store gem5
+        if: steps.stored.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.GEM5_DIR }}/gem5.opt
+          key: ${{ steps.stored.outputs.cache-primary-key }}
+      - name: Test
+        run: ctest --preset gem5 -j4
 
   format:
     runs-on: ubuntu-24.04
