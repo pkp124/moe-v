@@ -24,17 +24,17 @@ Users should be free to decide how work runs on a system. Scheduling choices, su
 | System file | Schedule |
 | --- | --- |
 | Cores, VLEN, memories, latencies, addresses | Which cores may run which task |
-| Hardware prefetchers | Software prefetch, and how many blocks to fetch ahead |
+| Hardware prefetchers (no field yet) | Software prefetch, and how many blocks to fetch ahead |
 | DMA engines, their channels, what they reach and who can program them | What is copied, and when |
 | Size of L2 or scratchpad | Size of a weight block, order of tasks |
 
 The `simulation` section stays. It sets up the simulator and says nothing about scheduling.
 
-**Every scheduling choice sits in one struct in the runtime.** The exact fields are settled with the first runtime:
+**The scheduling choices sit in one struct in the runtime.** How an expert is cut into tasks, and that only weights are copied, stay fixed for now. The exact fields are settled with the first runtime, including how `state` is set up after routing:
 
 ```c
 typedef struct moev_schedule {
-    uint32_t block_bytes;         /* 0: half of the core's fast memory */
+    uint32_t block_bytes;         /* 0: fast memory / (blocks_ahead + 1) */
     uint32_t blocks_ahead;        /* blocks fetched before they are needed */
     enum moev_order order;        /* mixed, largest first, or as listed */
     const uint64_t *expert_harts; /* a mask of allowed harts per expert, or NULL for any */
@@ -64,7 +64,8 @@ flowchart LR
 
 - Kernels and the system file never change for a new schedule.
 - Any valid schedule must give the same bits, which is also how to test one.
-- A schedule can still make a run hang. Every task needs at least one allowed core, and every worker must get all its gate and up tasks before any down task. The runtime should check the first and tests must cover the second.
+- The runtime must refuse a schedule whose blocks don't fit: `blocks_ahead` + 1 blocks have to fit in the core's fast memory. Otherwise a DMA copy could overwrite weights that are still in use.
+- A schedule can still make a run hang. To prevent that, every task needs at least one allowed core, `next_task` must hand out every task exactly once, and every worker must get all its gate and up tasks before any down task. The runtime should check the first, and tests must cover the others.
 - One shared counter only works if any core may run any task. With `expert_harts`, `next_task` needs a list for each group of cores.
 - Work passed directly from core to core (pipelining) doesn't fit these fields. If it is needed, start the IR earlier.
 - Some of this will be reworked when the IR arrives. The change should stay inside this one part of the runtime.

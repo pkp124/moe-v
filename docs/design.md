@@ -23,7 +23,7 @@ flowchart LR
 
 The runtime and kernels know nothing about gem5. They see only the generated header.
 
-The system description holds hardware only. Every scheduling choice sits in the schedule, which can be replaced without touching kernels or the system file, and never changes results. See [ADR 0015](adr/0015-schedule-separate.md).
+The system description holds hardware only. Scheduling choices sit in the schedule, which can be replaced without touching kernels or the system file, and never changes results. See [ADR 0015](adr/0015-schedule-separate.md).
 
 ## Concepts
 
