@@ -20,7 +20,7 @@ struct moev_run_state {
     atomic_uint *progress;   /* per task: CLAIMED and STARTED */
 };
 
-const moev_schedule moev_default_schedule = {.blocks_ahead = 1, .order = MOEV_ORDER_MIXED};
+const moev_schedule moev_default_schedule = {.blocks_ahead = 0, .order = MOEV_ORDER_MIXED};
 
 static bool may_run(const moev_run *run, const moev_task *task, uint32_t hart)
 {

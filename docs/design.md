@@ -50,13 +50,13 @@ flowchart TB
     d -.-> w
 ```
 
-This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. Each worker claims one task ahead, so the weights arrive while it computes:
+This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. A worker with a scratchpad claims one task ahead, so a DMA can copy the weights while it computes (later step):
 
 ```mermaid
 sequenceDiagram
     participant L as Shared list
     participant W as Worker
-    participant F as Scratchpad or L2
+    participant F as Scratchpad
     W->>L: claim task B
     W->>F: fetch the weights of B
     W->>W: compute task A
@@ -64,6 +64,8 @@ sequenceDiagram
     W->>F: fetch the weights of C
     W->>W: compute task B
 ```
+
+On a core with caches, the kernel does this itself: it prefetches the weights a few rows ahead of the row it is working on. See [ADR 0016](adr/0016-kernels-prefetch.md).
 
 - **Prompt processing** is limited by compute, so an even spread of work matters most.
 - **Generating one token** is limited by memory bandwidth, so fetching ahead matters most.
@@ -101,10 +103,10 @@ A single int8 layout works without waste while the largest VLEN is at most 4 tim
 ```mermaid
 flowchart TB
     subgraph narrow["Narrow core, VLEN 256"]
-        nl1["L1: tokens and their sums"] --- nl2["L2: current and next block"]
+        nl1["L1: tokens, sums and<br/>the next rows of weights"] --- nl2["L2: current block"]
     end
     subgraph wide["Wide core, VLEN 1024"]
-        wl1["L1: tokens and their sums"] --- wl2["L2: current and next block"]
+        wl1["L1: tokens, sums and<br/>the next rows of weights"] --- wl2["L2: current block"]
         tcm["Scratchpad: current and next block<br/>(later step)"]
     end
     nl2 --- l3["Shared L3, optional: inputs and results"]
@@ -113,7 +115,7 @@ flowchart TB
     tcm --- dram
 ```
 
-The runtime is told how much fast memory each core has: its scratchpad or its share of L2, taken from the generated header. It cuts each task into blocks that fit half of that, and fetches one block ahead. Cutting is not built yet, so today a task that is larger than a block is refused. Neither is copying into scratchpads, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime is told how much fast memory each core has: its scratchpad or its share of L2, taken from the generated header. It cuts each task into blocks that fit there: one block in L2, or two in a scratchpad, where the next one is fetched ahead. Cutting is not built yet, so today a task that is larger than a block is refused. Neither is copying into scratchpads, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 

@@ -1,6 +1,6 @@
 # Scheduling, tiling and transfers
 
-The evidence for [ADR 0013](../../adr/0013-scheduling.md) and [ADR 0014](../../adr/0014-tiling-and-transfers.md).
+The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md) and [ADR 0016](../../adr/0016-kernels-prefetch.md).
 
 | File | What it does |
 | --- | --- |
@@ -8,7 +8,8 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md) and [ADR 0014](../../a
 | `results-model.txt` | Its output |
 | `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
-| `fetch_ahead.c` | Bare-metal program that runs 8 tasks through the runtime, with and without fetching the next one ahead |
+| `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
+| `dram_speed.c` | Bare-metal program that measures the DRAM bandwidth that all cores reach together |
 | `8n8w.yaml` | The 16-core system for `claim_cost.c` |
 | `results-gem5.txt` | Output of the C programs on gem5 26.0 |
 
@@ -18,14 +19,18 @@ To run the C programs, copy them to `firmware/` and `8n8w.yaml` to `systems/`, a
 moev_add_system(8n8w)
 moev_add_firmware_test(claim_cost SYSTEMS 1n1w 8n8w)
 moev_add_firmware_test(tiling SYSTEMS 1n1w)
-moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w)
+moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w 8n8w)
+moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 ```
+
+`fetch_ahead.c` lists its settings at the top. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2.
 
 ## What the model assumes
 
 - 64 experts with 8 active, in int8. Expert popularity is skewed so that the busiest expert gets 5.5 times the average with 128 tokens. This is a guess at OLMoE's real spread, based on [published measurements](https://arxiv.org/pdf/2503.05066).
 - Core speeds measured on gem5 at 1 GHz with weights in L1 ([layout-width](../layout-width/README.md)). Weights that have arrived in L2 or a scratchpad are assumed to be as fast: 4.8 multiply-adds per cycle on VLEN 256 and 11.3 on VLEN 1024 with 8 or more tokens, and 3.7 and 5.5 with one.
-- 36 GB/s of usable DRAM bandwidth, shared equally between copies. One copy gets at most 16 GB/s by DMA (an assumption), 7.1 with a stride prefetcher and 0.44 without. The last two come from gem5 measurements.
+- 11 GB/s of usable DRAM bandwidth, shared equally between copies. 16 cores reach that on gem5 when they read at different offsets, and 4.9 when all read at the same offset. One copy gets at most 16 GB/s by DMA (an assumption), 7.1 with a stride prefetcher and 0.44 without. The last two come from gem5 measurements.
+- Kernels that prefetch multiply while their weights arrive, at the speeds measured from DRAM: 3.9 multiply-adds per cycle on VLEN 256 and 9.8 on VLEN 1024 with 8 tokens, and 2.9 and 3.3 with one. The ideal time still uses the speeds from L1.
 - Down tasks use two 64 kB panels at once. Table 5 of the results shows that this size hardly matters.
 - Reading inputs, writing results and merging are free. Two cores that read the same weights both load DRAM.
 - DMA has a channel for every core unless the table says otherwise.

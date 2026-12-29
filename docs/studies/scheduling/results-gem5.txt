@@ -27,12 +27,125 @@ TILING panels: cycles 12188425, tasks 5 / 11
 slices of 4 tokens (SLICE = 4):
 TILING tokens: cycles 24325638, tasks 5 / 7
 
-fetch_ahead.c, 8 tasks of 128 kB read from DRAM, on 1n and 1n1w. No prefetcher in the system.
-AHEAD harts 1, tokens 1, blocks ahead 0: cycles 2777622
-AHEAD harts 1, tokens 1, blocks ahead 1: cycles 1556631
-AHEAD harts 1, tokens 8, blocks ahead 0: cycles 5044478
-AHEAD harts 1, tokens 8, blocks ahead 1: cycles 3925637
-AHEAD harts 2, tokens 1, blocks ahead 0: cycles 1390316
-AHEAD harts 2, tokens 1, blocks ahead 1: cycles 675487
-AHEAD harts 2, tokens 8, blocks ahead 0: cycles 2031648
-AHEAD harts 2, tokens 8, blocks ahead 1: cycles 1578354
+fetch_ahead.c, panels of 128 kB read from DRAM. 8 tasks for each hart, or 3 with 16 harts.
+With 1 hart, the narrow core comes first, then the wide one.
+kernels without prefetch (MOEV_ROWS_AHEAD=0):
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 2772551, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 1551698, of which hart 0 fetched for 211303
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 5009521, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 3896822, of which hart 0 fetched for 211016
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 2658194, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 923993, of which hart 0 fetched for 211549
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 3189647, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 1494821, of which hart 0 fetched for 210732
+AHEAD harts 2, tokens 1, blocks ahead 0: cycles 2781513, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 1, blocks ahead 1: cycles 1188959, of which hart 0 fetched for 149448
+AHEAD harts 2, tokens 8, blocks ahead 0: cycles 4007638, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 8, blocks ahead 1: cycles 2509270, of which hart 0 fetched for 119309
+AHEAD harts 16, tokens 1, blocks ahead 0: cycles 1556733, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 1, blocks ahead 1: cycles 1623169, of which hart 0 fetched for 558713
+AHEAD harts 16, tokens 8, blocks ahead 0: cycles 2266824, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 8, blocks ahead 1: cycles 3028926, of which hart 0 fetched for 588635
+kernels without prefetch, panels of 64 kB (DEPTH=1024):
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 2776163, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 896339, of which hart 0 fetched for 226283
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 4968269, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 3126852, of which hart 0 fetched for 225063
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 2661558, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 805320, of which hart 0 fetched for 226876
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 3195313, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 1379846, of which hart 0 fetched for 224653
+AHEAD harts 2, tokens 1, blocks ahead 0: cycles 2780939, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 1, blocks ahead 1: cycles 854022, of which hart 0 fetched for 209029
+AHEAD harts 2, tokens 8, blocks ahead 0: cycles 4053797, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 8, blocks ahead 1: cycles 2007270, of which hart 0 fetched for 133761
+kernels without prefetch, stride prefetcher in the system (../layout-width/prefetcher.patch):
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 449031, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 1924451, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 360718, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 902427, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 1, blocks ahead 0: cycles 401948, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 8, blocks ahead 0: cycles 1248551, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 1, blocks ahead 0: cycles 906300, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 8, blocks ahead 0: cycles 1145158, of which hart 0 fetched for 0
+kernels that prefetch 16 rows ahead:
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 361061, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 558991, of which hart 0 fetched for 211556
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 2172405, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 2415724, of which hart 0 fetched for 210488
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 315801, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 466101, of which hart 0 fetched for 210996
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 852766, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 1051838, of which hart 0 fetched for 210203
+AHEAD harts 2, tokens 1, blocks ahead 0: cycles 356181, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 1, blocks ahead 1: cycles 526154, of which hart 0 fetched for 176786
+AHEAD harts 2, tokens 8, blocks ahead 0: cycles 1365982, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 8, blocks ahead 1: cycles 1523170, of which hart 0 fetched for 121004
+AHEAD harts 16, tokens 1, blocks ahead 0: cycles 1024409, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 1, blocks ahead 1: cycles 1216163, of which hart 0 fetched for 730769
+AHEAD harts 16, tokens 8, blocks ahead 0: cycles 1197453, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 8, blocks ahead 1: cycles 1838180, of which hart 0 fetched for 754446
+the same, with 2112 unused bytes after each panel (GAP=2112):
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 367544, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 559618, of which hart 0 fetched for 211329
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 2179683, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 2417833, of which hart 0 fetched for 209912
+AHEAD harts 1, tokens 1, blocks ahead 0: cycles 321561, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 1, blocks ahead 1: cycles 469208, of which hart 0 fetched for 212109
+AHEAD harts 1, tokens 8, blocks ahead 0: cycles 859223, of which hart 0 fetched for 0
+AHEAD harts 1, tokens 8, blocks ahead 1: cycles 1053238, of which hart 0 fetched for 209730
+AHEAD harts 2, tokens 1, blocks ahead 0: cycles 363076, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 1, blocks ahead 1: cycles 525408, of which hart 0 fetched for 178204
+AHEAD harts 2, tokens 8, blocks ahead 0: cycles 1368093, of which hart 0 fetched for 0
+AHEAD harts 2, tokens 8, blocks ahead 1: cycles 1522419, of which hart 0 fetched for 120283
+AHEAD harts 16, tokens 1, blocks ahead 0: cycles 582984, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 1, blocks ahead 1: cycles 723071, of which hart 0 fetched for 376785
+AHEAD harts 16, tokens 8, blocks ahead 0: cycles 809435, of which hart 0 fetched for 0
+AHEAD harts 16, tokens 8, blocks ahead 1: cycles 1335436, of which hart 0 fetched for 351601
+
+dram_speed.c
+DRAM harts 1, prefetch, all harts at the same offset: bytes per 100 cycles 426
+DRAM harts 1, prefetch, harts at different offsets: bytes per 100 cycles 433
+DRAM harts 1, loads, harts at different offsets: bytes per 100 cycles 41
+DRAM harts 2, prefetch, all harts at the same offset: bytes per 100 cycles 811
+DRAM harts 2, prefetch, harts at different offsets: bytes per 100 cycles 896
+DRAM harts 2, loads, harts at different offsets: bytes per 100 cycles 82
+DRAM harts 16, prefetch, all harts at the same offset: bytes per 100 cycles 493
+DRAM harts 16, prefetch, harts at different offsets: bytes per 100 cycles 1126
+DRAM harts 16, loads, harts at different offsets: bytes per 100 cycles 644
+
+kernel_speed.c on 1n1w, multiply-adds per cycle: narrow core, then wide.
+kernels without prefetch:
+   weights in l1, tokens 8: MAC/cycle 4.80
+   weights in l1, tokens 1: MAC/cycle 3.73
+   weights in l2, tokens 8: MAC/cycle 4.17
+   weights in l2, tokens 1: MAC/cycle 2.01
+   weights in l3, tokens 8: MAC/cycle 3.11
+   weights in l3, tokens 1: MAC/cycle 0.86
+   weights in dram, tokens 8: MAC/cycle 2.23
+   weights in dram, tokens 1: MAC/cycle 0.37
+   weights in l1, tokens 8: MAC/cycle 11.28
+   weights in l1, tokens 1: MAC/cycle 5.51
+   weights in l2, tokens 8: MAC/cycle 8.52
+   weights in l2, tokens 1: MAC/cycle 2.42
+   weights in l3, tokens 8: MAC/cycle 5.01
+   weights in l3, tokens 1: MAC/cycle 0.93
+   weights in dram, tokens 8: MAC/cycle 3.09
+   weights in dram, tokens 1: MAC/cycle 0.39
+kernels that prefetch 16 rows ahead:
+   weights in l1, tokens 8: MAC/cycle 3.98
+   weights in l1, tokens 1: MAC/cycle 3.19
+   weights in l2, tokens 8: MAC/cycle 3.95
+   weights in l2, tokens 1: MAC/cycle 3.20
+   weights in l3, tokens 8: MAC/cycle 3.95
+   weights in l3, tokens 1: MAC/cycle 3.22
+   weights in dram, tokens 8: MAC/cycle 3.95
+   weights in dram, tokens 1: MAC/cycle 3.07
+   weights in l1, tokens 8: MAC/cycle 9.97
+   weights in l1, tokens 1: MAC/cycle 4.24
+   weights in l2, tokens 8: MAC/cycle 10.30
+   weights in l2, tokens 1: MAC/cycle 4.28
+   weights in l3, tokens 8: MAC/cycle 10.30
+   weights in l3, tokens 1: MAC/cycle 4.28
+   weights in dram, tokens 8: MAC/cycle 10.30
+   weights in dram, tokens 1: MAC/cycle 3.49

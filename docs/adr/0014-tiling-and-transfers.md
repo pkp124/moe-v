@@ -1,6 +1,6 @@
 # 0014. Tile experts by weight block, and fetch one block ahead
 
-**Status:** Accepted, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults.
+**Status:** Accepted, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults. [ADR 0016](0016-kernels-prefetch.md) replaces prefetching one block ahead on caches: kernels prefetch a few rows ahead instead.
 
 ## Context
 
@@ -30,7 +30,7 @@ On gem5, a narrow and a wide core multiplied 48 tokens by one 2 MB matrix in 12.
 | **DMA, one block ahead** | 1.03 | 1.12 | 1.01 | Scratchpad for two blocks |
 | DMA, two blocks ahead | 1.03 | 1.12 | 1.01 | Scratchpad for three blocks |
 
-**Fetching ahead gives the gain, not the DMA itself.** The prefetch row assumes that software prefetch moves data as fast as gem5's stride prefetcher. The first measurement doesn't reach that: with one token, `prefetch.r` one block ahead roughly halves the time, but the core still mostly waits for weights ([issue 19](https://github.com/pkp124/moe-v/issues/19)).
+**Fetching ahead gives the gain, not the DMA itself.** The prefetch row assumes that software prefetch moves data as fast as gem5's stride prefetcher. Measurements on gem5 don't reach that, so [ADR 0016](0016-kernels-prefetch.md) replaces this option.
 
 A full plan made in advance, as [DORY](https://arxiv.org/pdf/2008.07127) does for fixed networks, is not possible: the work depends on which experts the tokens choose. DORY does show that fetching ahead can hide the transfer time completely.
 
@@ -105,4 +105,4 @@ sequenceDiagram
 
 ## Evidence
 
-The model assumes 36 GB/s of usable DRAM bandwidth, 16 bytes per cycle for each copy, and core speeds measured on gem5. The DMA device doesn't exist yet, so its results are predictions. Model, programs and results are in [studies/scheduling](../studies/scheduling/README.md).
+The tables above come from a model that assumed 36 GB/s of usable DRAM bandwidth. The simulated system reaches about 11. With that number the order of the options stays the same, except that slices cut by weight block fall behind weight blocks at 128 tokens (1.08 against 1.02). [The new results](../studies/scheduling/results-model.txt) replace the tables. The model also assumes 16 bytes per cycle for each copy, and core speeds measured on gem5. The DMA device doesn't exist yet, so its results are predictions. Model, programs and results are in [studies/scheduling](../studies/scheduling/README.md).
