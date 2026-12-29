@@ -30,7 +30,7 @@ On gem5, a narrow and a wide core multiplied 48 tokens by one 2 MB matrix in 12.
 | **DMA, one block ahead** | 1.03 | 1.12 | 1.01 | Scratchpad for two blocks |
 | DMA, two blocks ahead | 1.03 | 1.12 | 1.01 | Scratchpad for three blocks |
 
-**Fetching ahead gives the gain, not the DMA itself.** The prefetch row assumes that software prefetch moves data as fast as gem5's stride prefetcher, which has not been tested.
+**Fetching ahead gives the gain, not the DMA itself.** The prefetch row assumes that software prefetch moves data as fast as gem5's stride prefetcher. The first measurement doesn't reach that: with one token, `prefetch.r` one block ahead roughly halves the time, but the core still mostly waits for weights ([issue 19](https://github.com/pkp124/moe-v/issues/19)).
 
 A full plan made in advance, as [DORY](https://arxiv.org/pdf/2008.07127) does for fixed networks, is not possible: the work depends on which experts the tokens choose. DORY does show that fetching ahead can hide the transfer time completely.
 

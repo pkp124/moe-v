@@ -3,6 +3,8 @@
 #ifndef MOEV_BAREMETAL_H
 #define MOEV_BAREMETAL_H
 
+#include "moev/schedule.h"
+
 #include <stdint.h>
 
 #define MOEV_NOINIT __attribute__((section(".noinit"), aligned(64)))
@@ -14,6 +16,10 @@ int hart_main(uint32_t hart);
 
 /* Waits until every hart has called it. */
 void hart_barrier(void);
+
+/* Describes a hart to the runtime, from the system description. Its fast memory
+ * is its share of the largest cache that the system does not share as a whole. */
+moev_worker hart_worker(uint32_t hart);
 
 /* Only one hart may print at a time. */
 void print_text(const char *text);

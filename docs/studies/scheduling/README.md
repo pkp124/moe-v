@@ -8,8 +8,9 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md) and [ADR 0014](../../a
 | `results-model.txt` | Its output |
 | `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
+| `fetch_ahead.c` | Bare-metal program that runs 8 tasks through the runtime, with and without fetching the next one ahead |
 | `8n8w.yaml` | The 16-core system for `claim_cost.c` |
-| `results-gem5.txt` | Output of both programs on gem5 26.0 |
+| `results-gem5.txt` | Output of the C programs on gem5 26.0 |
 
 To run the C programs, copy them to `firmware/` and `8n8w.yaml` to `systems/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
 
@@ -17,6 +18,7 @@ To run the C programs, copy them to `firmware/` and `8n8w.yaml` to `systems/`, a
 moev_add_system(8n8w)
 moev_add_firmware_test(claim_cost SYSTEMS 1n1w 8n8w)
 moev_add_firmware_test(tiling SYSTEMS 1n1w)
+moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w)
 ```
 
 ## What the model assumes

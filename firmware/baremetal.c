@@ -82,6 +82,22 @@ void hart_barrier(void)
     }
 }
 
+moev_worker hart_worker(uint32_t hart)
+{
+    uint32_t class = moev_cores[hart].processor;
+    uint64_t bytes = 0;
+    for (size_t l = 0; l < MOEV_NUM_LEVELS; l++) {
+        const moev_mem_level *level = &moev_levels[l];
+        if (level->kind == MOEV_MEM_CACHE && level->scope != MOEV_PER_SYSTEM &&
+            level->size[class]) {
+            uint32_t harts = level->scope == MOEV_PER_CLASS ? moev_classes[class].num_harts : 1;
+            uint64_t share = level->size[class] / harts;
+            bytes = share > bytes ? share : bytes;
+        }
+    }
+    return (moev_worker){.fast_bytes = bytes, .fetch = moev_fetch_to_cache};
+}
+
 void hart_start(uint32_t hart)
 {
     unsigned vlen = moev_hart_vlen();

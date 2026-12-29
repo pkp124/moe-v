@@ -8,7 +8,8 @@ target_sources(
          BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
          FILES "${PROJECT_SOURCE_DIR}/include/moev/kernel.h"
                "${PROJECT_SOURCE_DIR}/include/moev/matmul.h"
-               "${PROJECT_SOURCE_DIR}/include/moev/panels.h")
+               "${PROJECT_SOURCE_DIR}/include/moev/panels.h"
+               "${PROJECT_SOURCE_DIR}/include/moev/status.h")
 target_include_directories(moev_kernels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(moev_kernels PUBLIC c_std_11)
 target_link_libraries(moev_kernels PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
@@ -22,4 +23,21 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
   # run on any hart, and the scalar kernel must stay a scalar reference.
   target_compile_options(moev_kernels PRIVATE -march=rv64gc)
   set_property(SOURCE ${rvv_sources} APPEND PROPERTY COMPILE_OPTIONS -march=rv64gcv)
+endif()
+
+# Shares tasks between harts. It knows nothing about kernels or the platform.
+add_library(moev_runtime STATIC)
+add_library(MoeV::runtime ALIAS moev_runtime)
+
+target_sources(
+  moev_runtime
+  PRIVATE fetch.c schedule.c
+  PUBLIC FILE_SET HEADERS
+         BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
+         FILES "${PROJECT_SOURCE_DIR}/include/moev/schedule.h"
+               "${PROJECT_SOURCE_DIR}/include/moev/status.h")
+target_compile_features(moev_runtime PUBLIC c_std_11)
+target_link_libraries(moev_runtime PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+  target_compile_options(moev_runtime PRIVATE -march=rv64gc)
 endif()

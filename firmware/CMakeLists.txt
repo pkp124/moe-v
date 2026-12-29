@@ -8,4 +8,5 @@ moev_add_system(1n)
 moev_add_system(1n1w)
 
 moev_add_firmware_test(kernel_check SYSTEMS 1n 1n1w)
+moev_add_firmware_test(schedule_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(kernel_speed SYSTEMS 1n1w)

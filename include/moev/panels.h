@@ -12,6 +12,8 @@
 #ifndef MOEV_PANELS_H
 #define MOEV_PANELS_H
 
+#include "moev/status.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -29,12 +31,6 @@ typedef struct {
     size_t cols;        /* outputs */
     size_t depth;       /* inputs, at most MOEV_MAX_DEPTH */
 } moev_panels_i8;
-
-typedef enum {
-    MOEV_OK = 0,
-    MOEV_ERR_DEPTH,        /* depth is above MOEV_MAX_DEPTH */
-    MOEV_ERR_WEIGHT_RANGE, /* a weight is -128 */
-} moev_status;
 
 /* Number of panels that hold `cols` outputs. */
 size_t moev_panel_count(size_t cols);
