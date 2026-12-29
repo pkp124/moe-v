@@ -1,6 +1,6 @@
 # 0017. On caches, cut weight panels into blocks that fit L1
 
-**Status:** Proposed. Would replace the block size for caches in [ADR 0014](0014-tiling-and-transfers.md) and [ADR 0016](0016-kernels-prefetch.md), where a block may fill the core's share of L2. Blocks for scratchpads stay as they are.
+**Status:** Accepted, 2026-12-29. Replaces the block size for caches in [ADR 0014](0014-tiling-and-transfers.md) and [ADR 0016](0016-kernels-prefetch.md), where a block may fill the core's share of L2. Blocks for scratchpads stay as they are.
 
 ## Context
 
