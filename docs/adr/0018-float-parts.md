@@ -1,6 +1,6 @@
 # 0018. Vector code for the float parts, one version for every VLEN
 
-**Status:** Proposed
+**Status:** Accepted, 2026-12-29
 
 ## Context
 
