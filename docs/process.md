@@ -26,13 +26,17 @@ Split an issue that needs more than one or two pull requests.
 
 ## Picking up work
 
-1. Finish leftovers first: a closed issue that still has `step: merge` needs its cleanup.
-2. Go to the lowest-numbered milestone with open issues. Take its lowest-numbered issue that is not `blocked`, `in progress` or `needs phani`. If there is none, tell Phani what the milestone is waiting for. Don't start the next milestone without their go-ahead.
+1. Finish leftovers first:
+   - A closed issue that still has `step: merge` needs its cleanup.
+   - A `needs phani` issue that Phani has answered, or whose pull request has merged, can continue. Remove the label.
+2. Go to the lowest-numbered milestone with open issues. Take its lowest-numbered issue that is not `blocked`, `in progress` or `needs phani`. If there is none, tell Phani what the milestone is waiting for. When a milestone has no open issues left, tell Phani and ask before starting the next one.
 3. Add `in progress` and comment that you are starting. If someone else's claim came first, pick another issue.
 4. Read the whole issue, then carry on from its `step:` label.
 5. If you stop early, comment with what is done and what is left, and remove `in progress`.
 
-A claim with no activity on the issue or its pull request for 24 hours can be taken over. Say so in a comment.
+A claim with no activity on the issue or its pull request for 24 hours can be taken over, even though it says `in progress`. Say so in a comment.
+
+Whoever writes "Depends on" adds `blocked` if any issue listed there is still open.
 
 ## Asking Phani
 
@@ -52,7 +56,7 @@ The reviewer is a new agent that has not seen the implementer's conversation. Gi
 - builds and runs the tests itself, and looks for cases they miss
 - comments on the pull request, starting with "Independent review: pass" or "Independent review: changes needed", and lists what must change separately from suggestions
 
-Fix what must change, then have the new commits reviewed. If two rounds don't settle it, ask Phani.
+If something must change, set the issue back to `step: implement`, fix it, and have the new commits reviewed. If two rounds don't settle it, ask Phani.
 
 ## Merge
 
@@ -63,11 +67,13 @@ Before asking Phani:
 3. Comment on the issue with what changed, how it was tested, and links to the follow-ups.
 4. Add `needs phani`.
 
-Phani merges, or tells an agent to. Squash into one commit. After the merge:
+Phani merges, or tells an agent to. Squash into one commit. If Phani wants changes instead, set the issue back to `step: implement` or `step: design` and remove `needs phani`.
 
-1. Check that the issue closed, and delete the branch.
+After the merge:
+
+1. Delete the branch. If another pull request targets it, point that one at `main` first.
 2. Remove `blocked` from issues that no longer wait for anything.
-3. Remove the `step:`, `in progress` and `needs phani` labels from the closed issue.
+3. Remove the `step:`, `in progress` and `needs phani` labels from the issue. If the pull request was only `Part of` it, leave the issue open and add the label for its next step.
 
 ## Small changes
 
