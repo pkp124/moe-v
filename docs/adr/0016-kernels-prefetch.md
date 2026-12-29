@@ -40,7 +40,7 @@ flowchart LR
 2. **It needs no room in L2 for a second block**, so nothing is evicted before it is used.
 3. **It works from every level.** Speed is almost the same with weights in L2, L3 or DRAM, except that the wide core with one token is 18% slower from DRAM.
 
-The distance is not critical. With one token, 32 rows are 3% to 4% slower than 16 on one or two cores, and 64 rows 12% to 16%. 8 rows are too few there. On 16 cores, 16 to 64 rows are within 9% of each other.
+The distance is not critical. With one token, 32 rows are 3% to 4% slower than 16 on one or two cores, and 64 rows 12% to 16%. 8 rows are too few there. On 16 cores, 16 to 64 rows are within 9% of each other, and with one token 8 rows were the fastest (0.89 million cycles against 1.02).
 
 ## Consequences
 

@@ -23,7 +23,7 @@ moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 ```
 
-`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of the first `cmake --preset gem5`. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2.
+`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
 
 ## What the model assumes
 
