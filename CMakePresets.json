@@ -1,0 +1,96 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "host",
+      "inherits": "base",
+      "displayName": "Host, scalar only",
+      "description": "Layout and scalar kernel on this machine, with sanitizers",
+      "cacheVariables": { "MOEV_SANITIZE": "ON" }
+    },
+    {
+      "name": "qemu",
+      "inherits": "base",
+      "displayName": "RISC-V on QEMU",
+      "description": "All kernels, tested at several vector lengths",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/riscv64-linux-gnu.cmake"
+    },
+    {
+      "name": "qemu-gcc",
+      "inherits": "qemu",
+      "displayName": "RISC-V on QEMU, built with GCC",
+      "description": "Checks that the kernels do not depend on one compiler",
+      "cacheVariables": { "CMAKE_C_COMPILER": "riscv64-linux-gnu-gcc-14" }
+    },
+    {
+      "name": "gem5",
+      "inherits": "base",
+      "displayName": "Bare metal on gem5",
+      "description": "Firmware for each system in systems/, with timing. Needs gem5.opt",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/riscv64-baremetal.cmake"
+    }
+  ],
+  "buildPresets": [
+    { "name": "host", "configurePreset": "host" },
+    { "name": "qemu", "configurePreset": "qemu" },
+    { "name": "qemu-gcc", "configurePreset": "qemu-gcc" },
+    { "name": "gem5", "configurePreset": "gem5" }
+  ],
+  "testPresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "host", "inherits": "base", "configurePreset": "host" },
+    { "name": "qemu", "inherits": "base", "configurePreset": "qemu" },
+    { "name": "qemu-gcc", "inherits": "base", "configurePreset": "qemu-gcc" },
+    { "name": "gem5", "inherits": "base", "configurePreset": "gem5" }
+  ],
+  "workflowPresets": [
+    {
+      "name": "host",
+      "steps": [
+        { "type": "configure", "name": "host" },
+        { "type": "build", "name": "host" },
+        { "type": "test", "name": "host" }
+      ]
+    },
+    {
+      "name": "qemu",
+      "steps": [
+        { "type": "configure", "name": "qemu" },
+        { "type": "build", "name": "qemu" },
+        { "type": "test", "name": "qemu" }
+      ]
+    },
+    {
+      "name": "qemu-gcc",
+      "steps": [
+        { "type": "configure", "name": "qemu-gcc" },
+        { "type": "build", "name": "qemu-gcc" },
+        { "type": "test", "name": "qemu-gcc" }
+      ]
+    },
+    {
+      "name": "gem5",
+      "steps": [
+        { "type": "configure", "name": "gem5" },
+        { "type": "build", "name": "gem5" },
+        { "type": "test", "name": "gem5" }
+      ]
+    }
+  ]
+}

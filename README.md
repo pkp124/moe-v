@@ -1,1 +1,86 @@
-# moe-v
+# MoeV
+
+MoeV runs mixture-of-experts models on RISC-V systems whose cores have
+different vector lengths (VLEN). One copy of the weights serves every core, and
+each VLEN has its own kernel.
+
+**Status:** the int8 kernels and the shared weight layout work on QEMU and gem5. The
+runtime that shares work between cores comes next. The design and its reasons are
+in [docs/design.md](docs/design.md).
+
+```mermaid
+flowchart LR
+    w["Weights"] -- moev_panels_i8_pack --> p[("One copy,<br/>64-wide panels")]
+    p --> k256["panel_i8_v256"]
+    p --> k1024["panel_i8_v1024"]
+    p --> s["panel_i8_scalar"]
+    k256 --> o["Same int32 results"]
+    k1024 --> o
+    s --> o
+```
+
+## Build and test
+
+On Ubuntu 24.04:
+
+```sh
+sudo apt install cmake ninja-build clang gcc-14-riscv64-linux-gnu qemu-user
+cmake --workflow --preset qemu
+```
+
+| Preset | What it checks |
+| --- | --- |
+| `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
+| `qemu-gcc` | The same, built with GCC instead of Clang |
+| `host` | Layout and scalar kernel on your machine, with sanitizers |
+| `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
+
+After the first run, `ctest --preset qemu -L vlen1024` runs one vector length,
+and `ctest --preset qemu -R panel_i8` runs one test at all of them. Set
+`MOEV_TEST_VLENS` to test other lengths.
+
+QEMU shows that results are correct. It says nothing about speed.
+
+### Timing on gem5
+
+The `gem5` preset also needs `lld`, Python 3 and a `gem5.opt` built for RISC-V,
+version 26.0 or later. Building gem5 takes about an hour.
+
+```sh
+cmake --preset gem5 -DMOEV_GEM5=/path/to/gem5.opt
+cmake --build --preset gem5
+ctest --preset gem5 --verbose
+```
+
+Each file in `systems/` describes one system: its core classes and its memory
+levels. The gem5 system, the C tables in `moev_platform.h` and the memory map all
+come from that file, using the generator in
+[riscv](https://github.com/pkp124/riscv/tree/main/platforms/gem5). To change that
+repository at the same time, point `FETCHCONTENT_SOURCE_DIR_RISCV` at your copy.
+
+## Use the kernels
+
+```cmake
+target_link_libraries(app PRIVATE MoeV::kernels)
+```
+
+```c
+const moev_kernel_i8 *kernel = moev_kernel_i8_for_vlen(moev_hart_vlen());
+
+moev_panels_i8 w;
+moev_panels_i8_pack(weights, cols, depth, storage, &w);
+moev_matmul_i8(kernel, &w, 0, moev_panel_count(cols), x, x_stride, tokens, out, out_stride);
+```
+
+Weights must lie in -127 to 127. Inputs may use all of int8.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `include/moev/` | Public headers |
+| `src/kernels/` | One file per kernel variant, sharing `panel_i8_block.inc` |
+| `systems/` | System descriptions |
+| `firmware/` | Start-up code and the firmware that checks and times the kernels |
+| `cmake/` | Toolchain files and the functions that register tests |
+| `tests/` | Test programs for Linux, run by CTest |
