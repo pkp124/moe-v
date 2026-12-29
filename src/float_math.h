@@ -10,17 +10,20 @@
 #error "float arithmetic must be done in single precision"
 #endif
 
-/* To the nearest integer, halves away from zero. |x| must be below 2^31. */
+/* Adds a half and cuts off the fraction, away from zero. This is the nearest
+ * integer, except for the last value below a half, which gives 1. |x| must be
+ * below 2^31. */
 static inline int32_t moev_round(float x)
 {
     return (int32_t) (x + (x >= 0.0f ? 0.5f : -0.5f));
 }
 
-/* e^x. Inputs are limited to [-87, 88], where the result is a normal number. */
+/* e^x. Inputs are limited to [-87, 88], where the result is a normal number.
+ * Anything that is not a number counts as -87. */
 static inline float moev_expf(float x)
 {
-    x = x < -87.0f ? -87.0f : x;
-    x = x > 88.0f ? 88.0f : x;
+    x = x > -87.0f ? x : -87.0f;
+    x = x < 88.0f ? x : 88.0f;
 
     /* x = n * ln2 + r with |r| <= ln2 / 2. ln2 is split in two, and n * the
      * first part is exact. */

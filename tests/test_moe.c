@@ -31,6 +31,9 @@ static void *thread_main(void *p)
     return NULL;
 }
 
+/* Added to the address of the workspace. */
+static size_t misalign;
+
 /* Runs a layer with one thread per hart, in a workspace of exactly the size
  * asked for, so that the address sanitizer sees any overrun. */
 static moev_status forward(const moev_moe *layer, const float *x, uint32_t tokens,
@@ -45,7 +48,7 @@ static moev_status forward(const moev_moe *layer, const float *x, uint32_t token
         workers[h] = (moev_worker){.fast_bytes = 1 << 18, .fetch = moev_fetch_to_cache};
     }
     size_t bytes = moev_moe_workspace_bytes(layer, tokens, harts);
-    CHECK(posix_memalign(&workspace, MOEV_WORKSPACE_ALIGN, bytes) == 0, "out of memory");
+    CHECK(posix_memalign(&workspace, MOEV_WORKSPACE_ALIGN, bytes + misalign) == 0, "out of memory");
     memset(workspace, 0xa5, bytes); /* nothing may rely on zeros */
 
     moev_moe_pass pass = {
@@ -57,7 +60,7 @@ static moev_status forward(const moev_moe *layer, const float *x, uint32_t token
         .workers = workers,
         .num_workers = harts,
         .barrier = wait_for_all,
-        .workspace = workspace,
+        .workspace = (char *) workspace + misalign,
     };
     CHECK(pthread_barrier_init(&barrier, NULL, harts) == 0, "barrier");
     for (uint32_t h = 0; h < harts; h++) {
@@ -216,6 +219,56 @@ static void check_refused(moev_moe layer, const moev_schedule *schedule, moev_st
     CHECK(status == expected, "%s: status %d", what, (int) status);
 }
 
+/* Too large for the format somewhere on the way: refused, with no undefined
+ * behaviour that the sanitizer could find. */
+static void test_out_of_range(void)
+{
+    static const float bad[] = {INFINITY, -INFINITY, NAN};
+    static float x[2 * FIXTURE_WIDTH];
+    float y[2 * FIXTURE_WIDTH];
+    const moev_moe *layer = fixture_layer(&fixture_cases[0]);
+
+    for (size_t i = 0; i < 3; i++) {
+        memcpy(x, fixture_x, sizeof x);
+        x[FIXTURE_WIDTH + 3] = bad[i];
+        CHECK(forward(layer, x, 2, &moev_default_schedule, 2, y) == MOEV_ERR_RANGE, "%g",
+              (double) bad[i]);
+    }
+    /* Overflows in gate * up at 1e19, and in the router as well at 1e38. */
+    for (int e = 0; e <= 38; e++) {
+        for (size_t i = 0; i < 2 * FIXTURE_WIDTH; i++) {
+            x[i] = fixture_x[i] * (float) pow(10.0, e);
+        }
+        moev_status status = forward(layer, x, 2, &moev_default_schedule, 2, y);
+        CHECK(e < 18   ? status == MOEV_OK
+              : e > 19 ? status == MOEV_ERR_RANGE
+                       : true,
+              "inputs of 1e%d: status %d", e, (int) status);
+        for (size_t i = 0; status == MOEV_OK && i < 2 * FIXTURE_WIDTH; i++) {
+            CHECK(isfinite(y[i]), "inputs of 1e%d: output %zu is %g", e, i, (double) y[i]);
+        }
+    }
+
+    /* Only the last step overflows. */
+    static float huge[FIXTURE_WIDTH];
+    moev_expert experts[FIXTURE_EXPERTS];
+    moev_moe large = *layer;
+    for (size_t i = 0; i < FIXTURE_WIDTH; i++) {
+        huge[i] = 1e38f;
+    }
+    memcpy(experts, layer->experts, sizeof experts);
+    experts[0].down.scales = huge;
+    large.experts = experts;
+    CHECK(forward(&large, fixture_x, 2, &moev_default_schedule, 2, y) == MOEV_ERR_RANGE,
+          "overflow in the results");
+}
+
+static const moev_task *next_skips_last(const moev_run *run, void *state, uint32_t hart)
+{
+    const moev_task *task = moev_next_shared(run, state, hart);
+    return task == run->list[run->num_tasks - 1] ? NULL : task;
+}
+
 static void test_refusals(void)
 {
     static const uint64_t nobody[FIXTURE_EXPERTS] = {0};
@@ -238,7 +291,32 @@ static void test_refusals(void)
         check_refused(bad, &moev_default_schedule, MOEV_ERR_SHAPE, "a matrix of the wrong shape");
     }
 
-    /* The runtime's own refusals reach every hart. */
+    static float zeros[MOEV_MAX_DEPTH + 1];
+    for (int i = 0; i < 3; i++) {
+        /* No outputs in the middle, no inputs, and more inputs than fit. */
+        size_t width = i == 0 ? FIXTURE_WIDTH : i == 1 ? 0 : MOEV_MAX_DEPTH + 1;
+        size_t hidden = i == 0 ? 0 : FIXTURE_HIDDEN;
+        moev_linear_i8 in = {.weights = {.cols = hidden, .depth = width}};
+        moev_linear_i8 out = {.weights = {.cols = width, .depth = hidden}};
+        moev_expert only = {.gate = in, .up = in, .down = out};
+        moev_moe layer_i = {.width = width,
+                            .hidden = hidden,
+                            .num_experts = 1,
+                            .experts_per_token = 1,
+                            .router = zeros,
+                            .experts = &only};
+        static float y[MOEV_MAX_DEPTH + 1];
+        CHECK(forward(&layer_i, zeros, 1, &moev_default_schedule, 2, y) == MOEV_ERR_SHAPE,
+              "width %zu and hidden %zu were accepted", width, hidden);
+    }
+
+    misalign = 8;
+    check_refused(*layer, &moev_default_schedule, MOEV_ERR_SCHEDULE, "workspace is not aligned");
+    misalign = 0;
+
+    /* The runtime's own refusals and errors reach every hart. */
+    moev_schedule skips = {.next_task = next_skips_last};
+    check_refused(*layer, &skips, MOEV_ERR_TASKS, "a task was skipped");
     moev_schedule schedule = {.expert_harts = nobody};
     check_refused(*layer, &schedule, MOEV_ERR_NO_WORKER, "no hart may run anything");
 }
@@ -253,6 +331,7 @@ int main(int argc, char **argv)
         test_accuracy(&fixture_cases[i]);
     }
     test_special_inputs();
+    test_out_of_range();
     test_refusals();
     return EXIT_SUCCESS;
 }

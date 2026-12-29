@@ -6,7 +6,8 @@
  *       s[e] * down_e(silu(gate_e(x)) * up_e(x))
  *
  * The matrices of the experts are int8 and the rest is float. The result has
- * the same bits for every schedule, number of harts, vector length and target. */
+ * the same bits for every schedule, number of harts, vector length and target.
+ * If a value overflows, the layer returns MOEV_ERR_RANGE instead. */
 #ifndef MOEV_MOE_H
 #define MOEV_MOE_H
 
@@ -33,8 +34,8 @@ typedef struct {
 } moev_expert;
 
 typedef struct {
-    size_t width;
-    size_t hidden;
+    size_t width;  /* at least 1 */
+    size_t hidden; /* at least 1 */
     uint32_t num_experts;
     uint32_t experts_per_token; /* 1 to num_experts */
     const float *router;        /* router[expert * width + input] */
@@ -45,7 +46,7 @@ typedef struct {
  * is shared by the harts, and must not change until every hart has returned. */
 typedef struct {
     const moev_moe *layer;
-    const float *x; /* x[token * width + input], all values finite */
+    const float *x; /* x[token * width + input] */
     float *y;       /* y[token * width + output], overwritten */
     uint32_t tokens;
 

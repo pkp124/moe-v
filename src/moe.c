@@ -19,6 +19,7 @@ typedef struct {
  * other, in token order. */
 struct moev_moe_state {
     moev_run run;
+    atomic_uint out_of_range; /* set by any hart that finds an overflow */
 
     int8_t *inputs;      /* [token][width] */
     float *input_scales; /* [token] */
@@ -108,8 +109,8 @@ static moev_status check(const moev_moe_pass *pass)
     if ((uintptr_t) pass->workspace % MOEV_WORKSPACE_ALIGN) {
         return MOEV_ERR_SCHEDULE;
     }
-    if (layer->experts_per_token == 0 || layer->experts_per_token > layer->num_experts ||
-        max_tasks(layer) > UINT32_MAX ||
+    if (layer->width == 0 || layer->hidden == 0 || layer->experts_per_token == 0 ||
+        layer->experts_per_token > layer->num_experts || max_tasks(layer) > UINT32_MAX ||
         (uint64_t) pass->tokens * layer->experts_per_token > UINT32_MAX) {
         return MOEV_ERR_SHAPE;
     }
@@ -124,15 +125,32 @@ static moev_status check(const moev_moe_pass *pass)
     return MOEV_OK;
 }
 
-/* Turns a row into int8 and returns its scale. */
-static float quantize(const float *x, size_t count, int8_t *out)
+/* False if any value is infinite or not a number. The run then ends with
+ * MOEV_ERR_RANGE. */
+static bool check_range(struct moev_moe_state *s, const float *x, size_t count)
 {
+    float zero = 0.0f;
+    for (size_t i = 0; i < count; i++) {
+        zero += x[i] * 0.0f; /* infinity * 0 is not a number */
+    }
+    if (zero == 0.0f) {
+        return true;
+    }
+    atomic_store_explicit(&s->out_of_range, 1, memory_order_relaxed);
+    return false;
+}
+
+/* Turns a row into int8 and returns its scale. */
+static float quantize(struct moev_moe_state *s, const float *x, size_t count, int8_t *out)
+{
+    bool in_range = check_range(s, x, count);
     float largest = 0.0f;
     for (size_t i = 0; i < count; i++) {
         float size = x[i] < 0.0f ? -x[i] : x[i];
         largest = size > largest ? size : largest;
     }
-    if (largest < 1e-36f) { /* 127 / largest could overflow */
+    /* Below this limit 127 / largest could overflow. */
+    if (!in_range || largest < 1e-36f) {
         for (size_t i = 0; i < count; i++) {
             out[i] = 0;
         }
@@ -147,8 +165,8 @@ static float quantize(const float *x, size_t count, int8_t *out)
 
 /* Finds the experts with the highest scores. Between equal scores, the expert
  * with the lower number wins. */
-static void choose_experts(const moev_moe *layer, const float *x, float *softmax, uint32_t *chosen,
-                           float *scores)
+static void choose_experts(struct moev_moe_state *s, const moev_moe *layer, const float *x,
+                           float *softmax, uint32_t *chosen, float *scores)
 {
     float largest = 0.0f;
     for (uint32_t e = 0; e < layer->num_experts; e++) {
@@ -160,6 +178,7 @@ static void choose_experts(const moev_moe *layer, const float *x, float *softmax
         softmax[e] = sum;
         largest = e == 0 || sum > largest ? sum : largest;
     }
+    check_range(s, softmax, layer->num_experts);
     float total = 0.0f;
     for (uint32_t e = 0; e < layer->num_experts; e++) {
         softmax[e] = moev_expf(softmax[e] - largest);
@@ -211,9 +230,9 @@ static void route(const moev_moe_pass *pass, uint32_t hart)
     for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
         const float *x = pass->x + t * layer->width;
         size_t first = t * layer->experts_per_token;
-        s->input_scales[t] = quantize(x, layer->width, s->inputs + t * layer->width);
-        choose_experts(layer, x, s->softmax + (size_t) hart * layer->num_experts, s->chosen + first,
-                       s->scores + first);
+        s->input_scales[t] = quantize(s, x, layer->width, s->inputs + t * layer->width);
+        choose_experts(s, layer, x, s->softmax + (size_t) hart * layer->num_experts,
+                       s->chosen + first, s->scores + first);
     }
 }
 
@@ -282,7 +301,7 @@ static void run_middle(const moev_moe_pass *pass, uint32_t expert)
         for (size_t i = 0; i < hidden; i++) {
             gate[i] *= up[i];
         }
-        s->middle_scales[row] = quantize(gate, hidden, s->middle + row * hidden);
+        s->middle_scales[row] = quantize(s, gate, hidden, s->middle + row * hidden);
     }
 }
 
@@ -389,7 +408,7 @@ static moev_status group(moev_moe_pass *pass)
 static void merge(const moev_moe_pass *pass, uint32_t hart)
 {
     const moev_moe *layer = pass->layer;
-    const struct moev_moe_state *s = pass->state;
+    struct moev_moe_state *s = pass->state;
 
     for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
         float *y = pass->y + t * layer->width;
@@ -403,6 +422,7 @@ static void merge(const moev_moe_pass *pass, uint32_t hart)
                 y[c] += s->scores[i] * down[c];
             }
         }
+        check_range(s, y, layer->width);
     }
 }
 
@@ -413,6 +433,7 @@ moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
         if (pass->status == MOEV_OK) {
             pass->state = pass->workspace;
             lay_out(pass->state, pass->workspace, pass->layer, pass->tokens, pass->num_workers);
+            atomic_init(&pass->state->out_of_range, 0);
         }
     }
     pass->barrier(pass->barrier_context);
@@ -432,10 +453,15 @@ moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
 
     moev_run_worker(&pass->state->run, hart);
     pass->barrier(pass->barrier_context);
+    merge(pass, hart);
+    pass->barrier(pass->barrier_context);
     if (hart == 0) {
         pass->status = moev_run_finish(&pass->state->run);
+        if (pass->status == MOEV_OK &&
+            atomic_load_explicit(&pass->state->out_of_range, memory_order_relaxed)) {
+            pass->status = MOEV_ERR_RANGE;
+        }
     }
-    merge(pass, hart);
     pass->barrier(pass->barrier_context);
     return pass->status;
 }

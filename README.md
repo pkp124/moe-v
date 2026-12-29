@@ -32,7 +32,7 @@ cmake --workflow --preset qemu
 | --- | --- |
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
-| `host` | Layout, scalar kernel and runtime on your machine, with the address and undefined behaviour sanitizers |
+| `host` | Layout, scalar kernel, runtime and layer on your machine, with the address and undefined behaviour sanitizers |
 | `host-tsan` | The same with the thread sanitizer, which finds data races |
 | `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 
@@ -121,7 +121,7 @@ moev_status status = moev_moe_forward(&pass, core); /* on every core */
 ```
 
 The result has the same bits for every schedule, number of cores, vector length and
-target, x86 included. The tests check this with one checksum for each case.
+target, x86 included. If a value overflows, the status says so. The tests check this with one checksum for each case.
 
 ## Layout
 
@@ -130,6 +130,6 @@ target, x86 included. The tests check this with one checksum for each case.
 | `include/moev/` | Public headers |
 | `src/kernels/` | One file per kernel variant, sharing `panel_i8_block.inc` |
 | `systems/` | System descriptions |
-| `firmware/` | Start-up code and the firmware that checks and times the kernels and the runtime |
+| `firmware/` | Start-up code and the firmware that checks the kernels, the runtime and the layer, and times the kernels |
 | `cmake/` | Toolchain files and the functions that register tests |
 | `tests/` | Test programs for Linux, run by CTest |

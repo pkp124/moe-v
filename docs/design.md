@@ -77,6 +77,7 @@ Before the tasks, the cores divide the tokens to choose experts and quantize the
 
 - The matrices are int8, with one scale for each output, and their sums are exact.
 - The rest uses only `+ - * /` in single precision, in a fixed order. `exp` is MoeV's own, because C libraries differ.
+- A value that is infinite or not a number, or becomes so on the way, makes the layer return an error.
 - Compilers may not merge a multiply and an add on their own (`-ffp-contract=off`).
 
 Against double precision with weights that were not quantized, the error on small random layers is 1% to 2%. The float parts are still scalar code, and slow ([issue 21](https://github.com/pkp124/moe-v/issues/21)). See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
