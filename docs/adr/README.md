@@ -17,5 +17,5 @@ Each record covers one decision. It gives the context, compares the options that
 | [0011](0011-dma.md) | Non-coherent DMA engines and one system address map | Accepted |
 | [0012](0012-ids.md) | Explicit processor, core and memory ids | Accepted |
 | [0013](0013-scheduling.md) | Claim tasks in order from one shared list | Accepted |
-| [0014](0014-tiling-and-transfers.md) | Tile experts by weight block, and fetch one block ahead | Proposed |
+| [0014](0014-tiling-and-transfers.md) | Tile experts by weight block, and fetch one block ahead | Accepted |
 | [0015](0015-schedule-separate.md) | Keep schedules out of the system file | Accepted |

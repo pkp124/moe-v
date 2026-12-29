@@ -1,6 +1,6 @@
 # 0014. Tile experts by weight block, and fetch one block ahead
 
-**Status:** Proposed, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults.
+**Status:** Accepted, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size. Block size and blocks ahead are settings of the schedule ([ADR 0015](0015-schedule-separate.md)), and this record sets their defaults.
 
 ## Context
 
