@@ -41,7 +41,8 @@ After the first run, `ctest --preset qemu -L vlen1024` runs one vector length,
 and `ctest --preset qemu -R panel_i8` runs one test at all of them. Set
 `MOEV_TEST_VLENS` to test other lengths.
 
-QEMU shows that results are correct. It says nothing about speed.
+QEMU shows that results are correct. It says nothing about speed. CI runs every
+preset on each pull request.
 
 ### Timing on gem5
 
