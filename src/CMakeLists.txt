@@ -41,3 +41,19 @@ target_link_libraries(moev_runtime PRIVATE $<BUILD_INTERFACE:moev_compile_option
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
   target_compile_options(moev_runtime PRIVATE -march=rv64gc)
 endif()
+
+# A whole mixture-of-experts layer.
+add_library(moev_moe STATIC)
+add_library(MoeV::moe ALIAS moev_moe)
+
+target_sources(
+  moev_moe
+  PRIVATE moe.c
+  PUBLIC FILE_SET HEADERS
+         BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
+         FILES "${PROJECT_SOURCE_DIR}/include/moev/moe.h")
+target_link_libraries(moev_moe PUBLIC MoeV::kernels MoeV::runtime
+                               PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+  target_compile_options(moev_moe PRIVATE -march=rv64gc)
+endif()
