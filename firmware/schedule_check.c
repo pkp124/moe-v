@@ -2,7 +2,9 @@
  * with a plain matrix multiply. The harts share the tasks and the weights, and
  * each uses the kernel for its own vector length. */
 #include "baremetal.h"
-#include "moev/matmul.h"
+#include "moev/kernel.h"
+#include "moev/panels.h"
+#include "moev/schedule.h"
 #include "moev_platform.h"
 
 #include <stdbool.h>
@@ -33,6 +35,7 @@ static moev_task tasks[TASKS];
 static uint32_t task_panels[TASKS];
 static moev_worker workers[MOEV_NUM_HARTS];
 static uint32_t tasks_of_hart[MOEV_NUM_HARTS];
+static uint32_t blocks_of_hart[MOEV_NUM_HARTS];
 static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t workspace[4096];
 static moev_run run;
 static bool ready;
@@ -112,6 +115,7 @@ static bool prepare(void)
                 .tokens = experts[e].tokens,
                 .weights = w->data + task_panels[count] * bytes,
                 .weight_bytes = bytes,
+                .cut_bytes = 2 * MOEV_PANEL_COLS,
                 .args = &task_panels[count],
             };
         }
@@ -122,26 +126,35 @@ static bool prepare(void)
     return true;
 }
 
-static void run_task(const moev_task *task, uint32_t hart, void *context)
+static void run_block(const moev_block *block, uint32_t hart, void *context)
 {
     (void) context;
     const moev_kernel_i8 *kernel =
         moev_kernel_i8_for_vlen(moev_classes[moev_cores[hart].processor].vlen_bits);
+    const moev_task *task = block->task;
     expert_data *x = &experts[task->expert];
-    size_t panel = *(const uint32_t *) task->args;
+    bool down = task->stage == MOEV_DOWN;
+    const moev_panels_i8 *w = down ? &x->second : &x->first;
+    size_t first_col = *(const uint32_t *) task->args * (size_t) MOEV_PANEL_COLS;
+    size_t cols = w->cols - first_col < MOEV_PANEL_COLS ? w->cols - first_col : MOEV_PANEL_COLS;
+    size_t first = block->offset / MOEV_PANEL_COLS; /* input */
+    size_t depth = block->bytes / MOEV_PANEL_COLS;
+    int32_t *out = (down ? x->results : x->middle) + first_col;
 
-    if (task->stage == MOEV_GATE_UP) {
-        moev_matmul_i8(kernel, &x->first, panel, panel + 1, x->inputs, DEPTH, x->tokens, x->middle,
-                       MIDDLE);
-    } else {
-        int8_t inputs[MAX_TOKENS * MIDDLE];
+    const int8_t *inputs = x->inputs;
+    int8_t converted[MAX_TOKENS * MIDDLE];
+    if (down) {
         for (size_t i = 0; i < x->tokens * MIDDLE; i++) {
-            inputs[i] = to_int8(x->middle[i]);
+            converted[i] = to_int8(x->middle[i]);
         }
-        moev_matmul_i8(kernel, &x->second, panel, panel + 1, inputs, MIDDLE, x->tokens, x->results,
-                       COLS);
+        inputs = converted;
     }
-    tasks_of_hart[hart]++;
+    /* start() has set the sums to zero. */
+    kernel->fn((const int8_t *) task->weights + block->offset, cols, depth, inputs + first,
+               w->depth, x->tokens, out, w->cols, MOEV_FETCH_FIRST_PASS);
+
+    blocks_of_hart[hart]++;
+    tasks_of_hart[hart] += block->offset + block->bytes == task->weight_bytes;
 }
 
 /* A schedule of its own: every hart gets the same number of tasks. */
@@ -163,6 +176,7 @@ static bool start(const moev_schedule *schedule)
     }
     for (uint32_t h = 0; h < MOEV_NUM_HARTS; h++) {
         tasks_of_hart[h] = 0;
+        blocks_of_hart[h] = 0;
     }
     run = (moev_run){
         .schedule = schedule,
@@ -171,7 +185,7 @@ static bool start(const moev_schedule *schedule)
         .num_experts = EXPERTS,
         .workers = workers,
         .num_workers = MOEV_NUM_HARTS,
-        .run_task = run_task,
+        .run_block = run_block,
     };
     return moev_run_workspace_bytes(TASKS, EXPERTS, MOEV_NUM_HARTS) <= sizeof workspace &&
            moev_run_init(&run, workspace) == MOEV_OK;
@@ -191,10 +205,13 @@ static int finish(const char *name)
     print_text(once ? ": every task ran once" : ": tasks were SKIPPED or REPEATED");
     print_text(", wrong values: ");
     print_number(wrong);
-    print_text(", tasks per hart:");
+    print_text(", tasks (blocks) per hart:");
     for (uint32_t h = 0; h < MOEV_NUM_HARTS; h++) {
         print_text(" ");
         print_number(tasks_of_hart[h]);
+        print_text(" (");
+        print_number(blocks_of_hart[h]);
+        print_text(")");
     }
     print_text("\n");
     return wrong != 0 || !once;
@@ -227,6 +244,7 @@ int hart_main(uint32_t hart)
     static uint32_t positions[MOEV_NUM_HARTS];
     static const moev_schedule nothing_ahead = {.order = MOEV_ORDER_LARGEST_FIRST};
     static const moev_schedule with_harts = {.blocks_ahead = 1, .expert_harts = last_hart_only};
+    static const moev_schedule cut = {.blocks_ahead = 1, .block_bytes = 1024};
     static const moev_schedule equal_split = {
         .blocks_ahead = 1, .next_task = next_equal_split, .state = positions};
 
@@ -239,5 +257,6 @@ int hart_main(uint32_t hart)
     failed |= check(hart, "largest first, nothing ahead", &nothing_ahead);
     failed |= check(hart, "expert 1 on the last hart", &with_harts);
     failed |= check(hart, "equal split", &equal_split);
+    failed |= check(hart, "tasks cut into blocks, one ahead", &cut);
     return failed;
 }

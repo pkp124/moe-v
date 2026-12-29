@@ -12,6 +12,8 @@ E, TOPK, D, H, P = 64, 8, 2048, 1024, 64
 BW = 11.0                       # bytes/ns that 16 gem5 cores reach together (dram_speed.c)
 SPEED = {'n': (4.79, 3.74), 'w': (11.28, 5.51)}   # MAC/cycle from L1 with 8 tokens, 1 token
 SPEED_DRAM = {'n': (3.86, 2.90), 'w': (9.84, 3.32)}   # from DRAM, with kernels that prefetch (fetch_ahead.c)
+SPEED_BLOCKS = {'n': (4.37, 2.81), 'w': (9.32, 3.24)}   # the same in blocks of 16 kB (block_size.c)
+SPEED_LATER = {'n': 4.63, 'w': 9.98}                  # there, for the tokens after the first 8
 CLAIM, STEAL = 80., 95.         # cycles with 16 harts competing, measured on gem5 (claim_cost.c)
 
 
@@ -22,6 +24,16 @@ def macs_per_ns(kind, tokens, ratio, speed=SPEED):
         r8, r1 = r8 * k, r1 * k
     b = (1 / r1 - 1 / r8) * 8 / 7          # 1/r = a + b/tokens
     return 1 / (1 / r8 - b / 8 + b / min(tokens, 8))   # no faster than measured
+
+
+def macs_per_ns_blocks(kind, tokens, ratio):
+    first = macs_per_ns(kind, tokens, ratio, SPEED_BLOCKS)
+    if tokens <= 8:
+        return first
+    later = SPEED_LATER[kind]
+    if kind == 'w' and ratio:
+        later *= ratio * SPEED['n'][0] / SPEED['w'][0]
+    return tokens / (8 / first + (tokens - 8) / later)
 
 
 def route(n, alpha, rng):
@@ -63,13 +75,15 @@ class Sim:
     """Workers with a compute unit and, for `ahead` > 0, copies that run in the background.
 
     With memory 'kernel', the kernel prefetches what it needs next. A task then starts at
-    once, and ends when both its arithmetic and its share of DRAM bandwidth are done."""
+    once, and ends when both its arithmetic and its share of DRAM bandwidth are done. With
+    'blocks' it does so in blocks that fit L1, and later tokens find the weights there."""
 
     def __init__(self, kinds, tasks, policy, memory, ahead, ratio, rng, err=0., channels=99):
         self.channels = channels
         mixed, policy = policy.endswith('_mixed'), policy.removesuffix('_mixed')
         self.kinds, self.tasks, self.policy, self.ahead, self.ratio, self.rng = kinds, tasks, policy, ahead, ratio, rng
-        self.cap = {'dma': 16., 'stride': 7.1, 'none': .44, 'kernel': 16.}[memory]
+        self.cap = {'dma': 16., 'stride': 7.1, 'none': .44, 'kernel': 16., 'blocks': 16.}[memory]
+        self.in_kernel = memory in ('kernel', 'blocks')
         self.memory = memory
         n = len(kinds)
         order = sorted(range(len(tasks)), key=lambda i: (max(tasks[i][1], 1), -tasks[i][3]))
@@ -154,7 +168,7 @@ class Sim:
         hold = [[] for _ in range(n)]           # claimed, in order: [task, bytes left, ready time]
         busy = [None] * n                       # (end, task)
         stream = [None] * n                     # bytes that a running task still fetches
-        speed = SPEED_DRAM if self.memory == 'kernel' else SPEED
+        speed = {'kernel': lambda *a: macs_per_ns(*a, SPEED_DRAM), 'blocks': macs_per_ns_blocks}.get(self.memory, macs_per_ns)
         while True:
             for w in range(n):                  # claim ahead, start tasks that can start
                 while len(hold[w]) + (busy[w] is not None) < 1 + self.ahead:
@@ -165,13 +179,13 @@ class Sim:
                 if busy[w] is None and hold[w]:
                     i, left, t0 = hold[w][0]
                     e, stage, tok, macs, _ = self.tasks[i]
-                    if (left <= 1e-6 or self.memory == 'kernel') and t0 <= now + 1e-9 and (stage != 2 or not self.left.get(e, 0)):
+                    if (left <= 1e-6 or self.in_kernel) and t0 <= now + 1e-9 and (stage != 2 or not self.left.get(e, 0)):
                         stream[w] = hold[w].pop(0)
-                        busy[w] = (now + macs / macs_per_ns(self.kinds[w], tok, self.ratio, speed), i)
+                        busy[w] = (now + macs / speed(self.kinds[w], tok, self.ratio), i)
             if not any(hold) and not any(busy):
                 return now
             act = []                            # one transfer at a time per worker
-            for h in [[x] for x in stream if x] + (hold if self.memory != 'kernel' else []):
+            for h in [[x] for x in stream if x] + (hold if not self.in_kernel else []):
                 for x in h:
                     if x[1] > 1e-6:
                         if x[2] <= now + 1e-9:
@@ -228,7 +242,7 @@ if __name__ == '__main__':
     for t in ('expert', 'tokens', 'tokens+blocks', 'panels'):
         print(t, *['%.2f (%.1fx)' % study(n, (t, 'shared_mixed', 'dma', 1), K) for n in N], sep='\t')
     print('\n2. Transfers, panels, shared list'); print('memory', *N, sep='\t')
-    for name, mem, a, ch in (('caches only', 'none', 0, 99), ('stride prefetch', 'stride', 0, 99), ('kernel prefetch', 'kernel', 0, 99),
+    for name, mem, a, ch in (('caches only', 'none', 0, 99), ('stride prefetch', 'stride', 0, 99), ('kernel prefetch', 'kernel', 0, 99), ('kernel, L1 blocks', 'blocks', 0, 99),
                              ('dma ahead 0', 'dma', 0, 99), ('dma ahead 1', 'dma', 1, 99), ('dma ahead 2', 'dma', 2, 99),
                              ('dma ahead 1, 4 channels', 'dma', 1, 4), ('dma ahead 1, 2 channels', 'dma', 1, 2)):
         print(name, *['%.2f' % study(n, ('panels', 'shared_mixed', mem, a), K, channels=ch)[0] for n in N], sep='\t')

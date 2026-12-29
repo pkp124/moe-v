@@ -11,7 +11,7 @@
  * sums. Weights are never -128, so two products always fit. Each column is
  * summed in its own lane, which keeps the result independent of VLEN.
  *
- * Each step also asks the caches for the rows MOEV_ROWS_AHEAD further on, so
+ * With `fetch`, each step also asks the caches for the rows MOEV_ROWS_AHEAD further on, so
  * that they are in L1 when the loop gets there (ADR 0016). Near the end of the
  * panel this reads a little past it, which is harmless: a prefetch never
  * faults. */
@@ -26,25 +26,26 @@
 #define MOEV_EACH_8(M) MOEV_EACH_4(M) M(4) M(5) M(6) M(7)
 #define MOEV_EACH_TOKEN(M) MOEV_CAT(MOEV_EACH_, MOEV_TOKENS)(M)
 
-static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size_t depth,
-                                          const int8_t *x, size_t x_stride, int32_t *out,
-                                          size_t out_stride)
+static inline __attribute__((always_inline)) void
+MOEV_CAT(steps_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size_t depth, const int8_t *x,
+                              size_t x_stride, int32_t *out, size_t out_stride, bool fetch)
 {
     const size_t vl = cols;
     size_t k = 0;
 
-#define MOEV_INIT(t) MOEV_VS sum##t = MOEV_OP(__riscv_vmv_v_x_i32, MOEV_S)(0, vl);
+#define MOEV_INIT(t)                                                                               \
+    MOEV_VS sum##t = MOEV_OP(__riscv_vle32_v_i32, MOEV_S)(out + (t) * out_stride, vl);
     MOEV_EACH_TOKEN(MOEV_INIT)
 
     for (; k + 2 <= depth; k += 2) {
         MOEV_VW row0 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + k * MOEV_PANEL_COLS, vl);
         MOEV_VW row1 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + (k + 1) * MOEV_PANEL_COLS, vl);
 
-#if MOEV_ROWS_AHEAD > 0
-        uintptr_t ahead = (uintptr_t) panel + (k + MOEV_ROWS_AHEAD) * MOEV_PANEL_COLS;
-        moev_prefetch(ahead);
-        moev_prefetch(ahead + MOEV_PANEL_COLS);
-#endif
+        if (fetch && MOEV_ROWS_AHEAD > 0) {
+            uintptr_t ahead = (uintptr_t) panel + (k + MOEV_ROWS_AHEAD) * MOEV_PANEL_COLS;
+            moev_prefetch(ahead);
+            moev_prefetch(ahead + MOEV_PANEL_COLS);
+        }
 
 #define MOEV_MUL_FIRST(t)                                                                          \
     MOEV_VA pair##t = MOEV_OP(__riscv_vwmul_vx_i16, MOEV_A)(row0, x[(t) * x_stride + k], vl);
@@ -79,6 +80,18 @@ static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size
 
 #define MOEV_STORE(t) MOEV_OP(__riscv_vse32_v_i32, MOEV_S)(out + (t) * out_stride, sum##t, vl);
     MOEV_EACH_TOKEN(MOEV_STORE)
+}
+
+/* Two copies of the loop, because a branch in every step costs up to 10%. */
+static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size_t depth,
+                                          const int8_t *x, size_t x_stride, int32_t *out,
+                                          size_t out_stride, bool fetch)
+{
+    if (fetch) {
+        MOEV_CAT(steps_, MOEV_TOKENS)(panel, cols, depth, x, x_stride, out, out_stride, true);
+    } else {
+        MOEV_CAT(steps_, MOEV_TOKENS)(panel, cols, depth, x, x_stride, out, out_stride, false);
+    }
 }
 
 #undef MOEV_CAT_

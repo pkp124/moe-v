@@ -17,8 +17,8 @@ int hart_main(uint32_t hart);
 /* Waits until every hart has called it. */
 void hart_barrier(void);
 
-/* Describes a hart to the runtime, from the system description. Its fast memory
- * is its share of the largest cache that the system does not share as a whole. */
+/* Describes a hart to the runtime, from the system description. Weights
+ * may fill half of its first cache, which leaves room for inputs and sums. */
 moev_worker hart_worker(uint32_t hart);
 
 /* Only one hart may print at a time. */

@@ -97,6 +97,7 @@ static void test_same_bits(const model_result *expected)
             {.order = MOEV_ORDER_LARGEST_FIRST},
             {.blocks_ahead = 3, .order = MOEV_ORDER_AS_LISTED, .expert_harts = last_hart},
             {.next_task = next_equal_split, .state = positions},
+            {.block_bytes = 2048, .blocks_ahead = 1}, /* 3 blocks for each task */
         };
         for (size_t s = 0; s < sizeof schedules / sizeof schedules[0]; s++) {
             for (size_t p = 0; p < sizeof prompt_steps / sizeof prompt_steps[0]; p++) {

@@ -42,11 +42,11 @@ int hart_main(uint32_t h)
             taken[h]++;
             if (mode)
                 k->fn(w + (size_t) i * PB, MOEV_PANEL_COLS, DEPTH, x, DEPTH, TOKENS,
-                      y + i * MOEV_PANEL_COLS, rs);
+                      y + i * MOEV_PANEL_COLS, rs, MOEV_FETCH_EVERY_PASS);
             else
                 for (size_t p = 0; p < PANELS; p++)
                     k->fn(w + p * PB, MOEV_PANEL_COLS, DEPTH, x + i * SLICE * DEPTH, DEPTH, SLICE,
-                          y + i * SLICE * rs + p * MOEV_PANEL_COLS, rs);
+                          y + i * SLICE * rs + p * MOEV_PANEL_COLS, rs, MOEV_FETCH_EVERY_PASS);
         }
         hart_barrier();
         c = read_cycles() - c;

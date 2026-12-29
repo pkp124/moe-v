@@ -25,19 +25,30 @@ extern "C" {
 /* Down tasks wait for all gate and up tasks of the same expert. */
 enum moev_stage { MOEV_GATE_UP, MOEV_DOWN };
 
-/* One weight panel, applied to all tokens of its expert. */
+/* One weight panel, applied to all tokens of its expert. If the weights are
+ * larger than a block, the hart that takes the task cuts them into several. */
 typedef struct {
     uint32_t expert;
     enum moev_stage stage;
     uint32_t tokens;
     size_t weight_bytes;
+    size_t cut_bytes; /* a cut can be made after every multiple of this. 0: nowhere */
     const void *weights;
     const void *args; /* for the function that runs the task */
 } moev_task;
 
+/* A part of the weights of a task. */
+typedef struct {
+    const moev_task *task;
+    size_t offset; /* in bytes, from the start of the weights */
+    size_t bytes;
+} moev_block;
+
 /* What the runtime needs to know about a hart. */
 typedef struct {
-    size_t fast_bytes; /* its scratchpad, or its share of L2 */
+    /* Memory for blocks, from which kernels need no prefetch: its scratchpad,
+     * or the part of its L1 that weights may fill. */
+    size_t fast_bytes;
 
     /* Starts moving weights to fast memory, and returns without waiting. NULL
      * if nothing should be moved. */
@@ -67,7 +78,7 @@ typedef const moev_task *(*moev_next_task_fn)(const moev_run *run, void *state, 
  * nothing fetched ahead. */
 typedef struct {
     size_t block_bytes;    /* 0: fast_bytes / (blocks_ahead + 1) */
-    uint32_t blocks_ahead; /* tasks claimed and fetched before they are needed */
+    uint32_t blocks_ahead; /* blocks fetched before they are needed */
     enum moev_order order;
     const uint64_t *expert_harts; /* for each expert, bit h: hart h may run it. NULL: any hart */
     moev_next_task_fn next_task;  /* NULL: moev_next_shared */
@@ -91,7 +102,10 @@ struct moev_run {
     uint32_t num_experts;
     const moev_worker *workers; /* indexed by hart */
     uint32_t num_workers;
-    void (*run_task)(const moev_task *task, uint32_t hart, void *context);
+
+    /* Runs one block. The blocks of a task come in order, on the same hart, and
+     * none of them is left out. */
+    void (*run_block)(const moev_block *block, uint32_t hart, void *context);
     void *context;
 
     const moev_task *const *list; /* the tasks in the order of the schedule */

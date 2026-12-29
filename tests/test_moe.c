@@ -102,6 +102,8 @@ static void test_same_bits(const fixture_case *c)
             {.order = MOEV_ORDER_LARGEST_FIRST},
             {.blocks_ahead = 3, .order = MOEV_ORDER_AS_LISTED, .expert_harts = last_hart},
             {.blocks_ahead = 1, .next_task = next_equal_split, .state = positions},
+            {.block_bytes = 1536, .blocks_ahead = 2}, /* 3 to 6 blocks for each task */
+            {.block_bytes = 2 * MOEV_PANEL_COLS},     /* the smallest blocks there are */
         };
         for (size_t i = 0; i < 4 * (sizeof schedules / sizeof schedules[0]); i++) {
             memset(positions, 0, sizeof positions);

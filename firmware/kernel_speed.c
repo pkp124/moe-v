@@ -18,23 +18,25 @@ static int32_t results[MAX_TOKENS * MOEV_PANEL_COLS] MOEV_NOINIT;
 
 static _Atomic uint32_t turn;
 
-static uint64_t run_panels(const moev_kernel_i8 *kernel, size_t count, size_t tokens)
+static uint64_t run_panels(const moev_kernel_i8 *kernel, size_t count, size_t tokens,
+                           enum moev_fetch fetch)
 {
     uint64_t start = read_cycles();
     for (size_t p = 0; p < count; p++) {
         kernel->fn(weights + p * PANEL_BYTES, MOEV_PANEL_COLS, DEPTH, inputs, DEPTH, tokens,
-                   results, MOEV_PANEL_COLS);
+                   results, MOEV_PANEL_COLS, fetch);
     }
     return read_cycles() - start;
 }
 
-static void time_level(const moev_kernel_i8 *kernel, const char *level, size_t bytes, size_t tokens)
+static void time_level(const moev_kernel_i8 *kernel, const char *level, size_t bytes, size_t tokens,
+                       enum moev_fetch fetch)
 {
     size_t count = bytes / PANEL_BYTES;
     if (bytes < WEIGHT_BYTES) {
-        run_panels(kernel, count, tokens); /* bring the weights into the cache */
+        run_panels(kernel, count, tokens, fetch); /* bring the weights into the cache */
     }
-    uint64_t cycles = run_panels(kernel, count, tokens);
+    uint64_t cycles = run_panels(kernel, count, tokens, fetch);
     uint64_t hundredths = (uint64_t) count * PANEL_BYTES * tokens * 100 / cycles;
 
     print_text("  weights in ");
@@ -59,15 +61,17 @@ static void time_kernel(uint32_t hart)
     print_text(", VLEN ");
     print_number(class->vlen_bits);
     print_text("\n");
+    enum moev_fetch fetch = MOEV_FETCH_NONE;
     for (size_t l = 0; l < MOEV_NUM_LEVELS; l++) {
         size_t size = moev_levels[l].size[moev_cores[hart].processor];
         if (moev_levels[l].kind == MOEV_MEM_CACHE && size) {
             /* Half of a cache, so that the inputs and results fit as well. */
-            time_level(kernel, moev_levels[l].name, size / 2, MAX_TOKENS);
-            time_level(kernel, moev_levels[l].name, size / 2, 1);
+            time_level(kernel, moev_levels[l].name, size / 2, MAX_TOKENS, fetch);
+            time_level(kernel, moev_levels[l].name, size / 2, 1, fetch);
+            fetch = MOEV_FETCH_FIRST_PASS; /* from the second cache on */
         } else if (moev_levels[l].kind == MOEV_MEM_DRAM) {
-            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, MAX_TOKENS);
-            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, 1);
+            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, MAX_TOKENS, fetch);
+            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, 1, fetch);
         }
     }
 }

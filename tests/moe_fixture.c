@@ -11,6 +11,8 @@ const fixture_case fixture_cases[FIXTURE_CASES] = {
      .experts_per_token = FIXTURE_EXPERTS,
      .tokens = 3,
      .checksum = 0x3503dcff},
+    /* More than two batches for a kernel. Last, because gem5 leaves it out. */
+    {.name = "many tokens", .experts_per_token = 2, .tokens = 20, .checksum = 0x3c7e1372},
 };
 
 enum { WIDTH_PANELS = 2, HIDDEN_PANELS = 3 };

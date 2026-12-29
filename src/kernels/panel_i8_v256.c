@@ -20,13 +20,16 @@
 #include "kernels/panel_i8_block.inc"
 
 void moev_panel_i8_v256(const int8_t *panel, size_t cols, size_t depth, const int8_t *x,
-                        size_t x_stride, size_t tokens, int32_t *out, size_t out_stride)
+                        size_t x_stride, size_t tokens, int32_t *out, size_t out_stride,
+                        enum moev_fetch fetch)
 {
     size_t t = 0;
     for (; t + 2 <= tokens; t += 2) {
-        block_2(panel, cols, depth, x + t * x_stride, x_stride, out + t * out_stride, out_stride);
+        block_2(panel, cols, depth, x + t * x_stride, x_stride, out + t * out_stride, out_stride,
+                fetches(fetch, t));
     }
     if (t < tokens) {
-        block_1(panel, cols, depth, x + t * x_stride, x_stride, out + t * out_stride, out_stride);
+        block_1(panel, cols, depth, x + t * x_stride, x_stride, out + t * out_stride, out_stride,
+                fetches(fetch, t));
     }
 }

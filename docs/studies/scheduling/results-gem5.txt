@@ -187,3 +187,71 @@ kernels that prefetch 16 rows ahead:
    weights in l3, tokens 1: MAC/cycle 4.28
    weights in dram, tokens 8: MAC/cycle 10.30
    weights in dram, tokens 1: MAC/cycle 3.49
+
+block_size.c on 1n, 1w, 1n1w and 8n8w
+BLOCKS harts 1, tokens 1, block bytes 131072: cycles 141398, MAC per 100 cycles 278
+BLOCKS harts 1, tokens 1, block bytes 8192: cycles 146513, MAC per 100 cycles 268
+BLOCKS harts 1, tokens 1, block bytes 16384: cycles 139627, MAC per 100 cycles 281
+BLOCKS harts 1, tokens 1, block bytes 32768: cycles 138701, MAC per 100 cycles 283
+BLOCKS harts 1, tokens 8, block bytes 131072: cycles 824865, MAC per 100 cycles 381
+BLOCKS harts 1, tokens 8, block bytes 8192: cycles 724721, MAC per 100 cycles 434
+BLOCKS harts 1, tokens 8, block bytes 16384: cycles 718518, MAC per 100 cycles 437
+BLOCKS harts 1, tokens 8, block bytes 32768: cycles 792740, MAC per 100 cycles 396
+BLOCKS harts 1, tokens 32, block bytes 131072: cycles 3316067, MAC per 100 cycles 379
+BLOCKS harts 1, tokens 32, block bytes 8192: cycles 2768980, MAC per 100 cycles 454
+BLOCKS harts 1, tokens 32, block bytes 16384: cycles 2757019, MAC per 100 cycles 456
+BLOCKS harts 1, tokens 32, block bytes 32768: cycles 3120727, MAC per 100 cycles 403
+BLOCKS harts 1, tokens 1, block bytes 131072: cycles 123978, MAC per 100 cycles 317
+BLOCKS harts 1, tokens 1, block bytes 8192: cycles 127648, MAC per 100 cycles 308
+BLOCKS harts 1, tokens 1, block bytes 16384: cycles 121200, MAC per 100 cycles 324
+BLOCKS harts 1, tokens 1, block bytes 32768: cycles 119381, MAC per 100 cycles 329
+BLOCKS harts 1, tokens 8, block bytes 131072: cycles 333849, MAC per 100 cycles 942
+BLOCKS harts 1, tokens 8, block bytes 8192: cycles 346430, MAC per 100 cycles 908
+BLOCKS harts 1, tokens 8, block bytes 16384: cycles 337226, MAC per 100 cycles 932
+BLOCKS harts 1, tokens 8, block bytes 32768: cycles 335914, MAC per 100 cycles 936
+BLOCKS harts 1, tokens 32, block bytes 131072: cycles 1319061, MAC per 100 cycles 953
+BLOCKS harts 1, tokens 32, block bytes 8192: cycles 1283427, MAC per 100 cycles 980
+BLOCKS harts 1, tokens 32, block bytes 16384: cycles 1281970, MAC per 100 cycles 981
+BLOCKS harts 1, tokens 32, block bytes 32768: cycles 1438610, MAC per 100 cycles 874
+BLOCKS harts 2, tokens 1, block bytes 131072: cycles 143063, MAC per 100 cycles 549
+BLOCKS harts 2, tokens 1, block bytes 8192: cycles 148765, MAC per 100 cycles 528
+BLOCKS harts 2, tokens 1, block bytes 16384: cycles 143950, MAC per 100 cycles 546
+BLOCKS harts 2, tokens 1, block bytes 32768: cycles 142145, MAC per 100 cycles 553
+BLOCKS harts 2, tokens 8, block bytes 131072: cycles 559101, MAC per 100 cycles 1125
+BLOCKS harts 2, tokens 8, block bytes 8192: cycles 487657, MAC per 100 cycles 1290
+BLOCKS harts 2, tokens 8, block bytes 16384: cycles 481002, MAC per 100 cycles 1307
+BLOCKS harts 2, tokens 8, block bytes 32768: cycles 530402, MAC per 100 cycles 1186
+BLOCKS harts 2, tokens 32, block bytes 131072: cycles 2232687, MAC per 100 cycles 1127
+BLOCKS harts 2, tokens 32, block bytes 8192: cycles 1847363, MAC per 100 cycles 1362
+BLOCKS harts 2, tokens 32, block bytes 16384: cycles 1839847, MAC per 100 cycles 1367
+BLOCKS harts 2, tokens 32, block bytes 32768: cycles 2085967, MAC per 100 cycles 1206
+BLOCKS harts 16, tokens 1, block bytes 131072: cycles 905469, MAC per 100 cycles 694
+BLOCKS harts 16, tokens 1, block bytes 8192: cycles 866592, MAC per 100 cycles 725
+BLOCKS harts 16, tokens 1, block bytes 16384: cycles 829292, MAC per 100 cycles 758
+BLOCKS harts 16, tokens 1, block bytes 32768: cycles 1054902, MAC per 100 cycles 596
+BLOCKS harts 16, tokens 8, block bytes 131072: cycles 1205750, MAC per 100 cycles 4174
+BLOCKS harts 16, tokens 8, block bytes 8192: cycles 1255102, MAC per 100 cycles 4010
+BLOCKS harts 16, tokens 8, block bytes 16384: cycles 1302544, MAC per 100 cycles 3864
+BLOCKS harts 16, tokens 8, block bytes 32768: cycles 1264518, MAC per 100 cycles 3980
+BLOCKS harts 16, tokens 32, block bytes 131072: cycles 2854934, MAC per 100 cycles 7051
+BLOCKS harts 16, tokens 32, block bytes 8192: cycles 2639257, MAC per 100 cycles 7628
+BLOCKS harts 16, tokens 32, block bytes 16384: cycles 2649545, MAC per 100 cycles 7598
+BLOCKS harts 16, tokens 32, block bytes 32768: cycles 2560655, MAC per 100 cycles 7862
+
+kernel_speed.c on 1n1w with kernels that prefetch only in the first pass, and not at all from L1:
+   weights in l1, tokens 8: MAC/cycle 4.77
+   weights in l1, tokens 1: MAC/cycle 3.73
+   weights in l2, tokens 8: MAC/cycle 4.53
+   weights in l2, tokens 1: MAC/cycle 3.19
+   weights in l3, tokens 8: MAC/cycle 4.53
+   weights in l3, tokens 1: MAC/cycle 3.20
+   weights in dram, tokens 8: MAC/cycle 4.53
+   weights in dram, tokens 1: MAC/cycle 3.04
+   weights in l1, tokens 8: MAC/cycle 10.91
+   weights in l1, tokens 1: MAC/cycle 5.49
+   weights in l2, tokens 8: MAC/cycle 10.24
+   weights in l2, tokens 1: MAC/cycle 4.26
+   weights in l3, tokens 8: MAC/cycle 10.24
+   weights in l3, tokens 1: MAC/cycle 4.26
+   weights in dram, tokens 8: MAC/cycle 10.24
+   weights in dram, tokens 1: MAC/cycle 3.49
