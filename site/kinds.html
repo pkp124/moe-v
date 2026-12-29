@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinds of MoE</title>
+<meta name="description" content="Routing rules, expert sizes, shared experts and other kinds of mixture of experts, compared side by side.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>Kinds of mixture of experts</h1>
+<p>All MoE models choose, but they differ in who chooses, how many experts they use, how large those are, and where they sit in the model.</p>
+</div></header>
+<main id="main">
+<h2>Who chooses?</h2>
+<p>Eight tokens, four experts, and always the same scores. Only the rule changes. Yellow means that the expert runs for that token.</p>
+<figure data-fig="rules">
+<h3>One set of scores, six rules</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>Scores are made up. Sources: <a href="https://arxiv.org/abs/2101.03961">top-1</a>, <a href="https://arxiv.org/abs/2006.16668">top-2</a>, <a href="https://arxiv.org/abs/2202.09368">expert choice</a>, <a href="https://arxiv.org/abs/2103.16716">balanced</a>, <a href="https://arxiv.org/abs/2106.04426">hash</a>, <a href="https://arxiv.org/abs/2308.00951">soft</a>. For soft, each expert has one mix here. The paper allows several.</figcaption>
+</figure>
+
+<div class="scroll mid" tabindex="0"><table>
+<thead><tr><th>Rule</th><th>Load</th><th>Fits writing text</th><th>For the hardware</th></tr></thead>
+<tbody>
+<tr><td><b>Top-1</b></td><td>Uneven</td><td>Yes</td><td>Fewest weights to fetch for each token</td></tr>
+<tr><td><b>Top-k</b></td><td>Uneven</td><td>Yes</td><td>The standard case. Work is known once the router has run</td></tr>
+<tr><td><b>Expert choice</b></td><td>Even</td><td>Not directly, an expert must see all tokens first</td><td>Easy to schedule, since every expert has the same work</td></tr>
+<tr><td><b>Balanced</b></td><td>Even in training</td><td>Yes, with a simple top-1 choice when used</td><td>Solving the puzzle costs time in training</td></tr>
+<tr><td><b>Hash</b></td><td>As even as the table</td><td>Yes</td><td>Known before the layer starts, so weights can be fetched early</td></tr>
+<tr><td><b>Soft</b></td><td>Even</td><td>Not directly, it mixes in later tokens</td><td>Every expert always runs, so no weights are skipped</td></tr>
+</tbody></table></div>
+
+<p>Rules can be combined. <a href="https://arxiv.org/abs/2606.19348">DeepSeek-V4-Pro</a> uses <a href="https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/config.json">hash routing in three layers</a> and learned routing in the others.</p>
+
+<h2>A few large experts, or many small ones?</h2>
+<figure>
+<svg viewBox="0 0 480 284" role="img" aria-label="Two of eight large experts, eight of 64 small experts, and a shared expert next to small ones.">
+<defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<text x="6" y="20" class="bold">Few large experts: 2 of 8</text>
+<rect x="6" y="32" width="54" height="46" rx="6" class="off"/>
+<rect x="65" y="32" width="54" height="46" rx="6" class="y"/>
+<rect x="124" y="32" width="54" height="46" rx="6" class="off"/>
+<rect x="183" y="32" width="54" height="46" rx="6" class="off"/>
+<rect x="242" y="32" width="54" height="46" rx="6" class="off"/>
+<rect x="301" y="32" width="54" height="46" rx="6" class="off"/>
+<rect x="360" y="32" width="54" height="46" rx="6" class="y"/>
+<rect x="419" y="32" width="54" height="46" rx="6" class="off"/>
+<text x="6" y="116" class="bold">Many small experts: 8 of 64, the same work</text>
+<rect x="6" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="20.75" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="35.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="50.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="65" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="79.75" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="94.5" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="109.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="124" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="138.75" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="153.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="168.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="183" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="197.75" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="212.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="227.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="242" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="256.75" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="271.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="286.25" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="301" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="315.75" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="330.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="345.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="360" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="374.75" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="389.5" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="404.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="419" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="433.75" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="448.5" y="128" width="12.5" height="22" rx="2" class="y"/>
+<rect x="463.25" y="128" width="12.5" height="22" rx="2" class="off"/>
+<rect x="6" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="20.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="35.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="50.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="65" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="79.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="94.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="109.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="124" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="138.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="153.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="168.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="183" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="197.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="212.5" y="154" width="12.5" height="22" rx="2" class="y"/>
+<rect x="227.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="242" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="256.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="271.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="286.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="301" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="315.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="330.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="345.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="360" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="374.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="389.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="404.25" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="419" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="433.75" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="448.5" y="154" width="12.5" height="22" rx="2" class="off"/>
+<rect x="463.25" y="154" width="12.5" height="22" rx="2" class="y"/>
+<text x="6" y="218" class="bold">With a shared expert that every token uses</text>
+<rect x="6" y="230" width="54" height="46" rx="6" class="y"/>
+<rect x="65" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="79.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="94.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="109.25" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="124" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="138.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="153.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="168.25" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="183" y="230" width="12.5" height="22" rx="2" class="y"/>
+<rect x="197.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="212.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="227.25" y="230" width="12.5" height="22" rx="2" class="y"/>
+<rect x="242" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="256.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="271.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="286.25" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="301" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="315.75" y="230" width="12.5" height="22" rx="2" class="y"/>
+<rect x="330.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="345.25" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="360" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="374.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="389.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="404.25" y="230" width="12.5" height="22" rx="2" class="y"/>
+<rect x="419" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="433.75" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="448.5" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="463.25" y="230" width="12.5" height="22" rx="2" class="off"/>
+<rect x="65" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="79.75" y="254" width="12.5" height="22" rx="2" class="y"/>
+<rect x="94.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="109.25" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="124" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="138.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="153.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="168.25" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="183" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="197.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="212.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="227.25" y="254" width="12.5" height="22" rx="2" class="y"/>
+<rect x="242" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="256.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="271.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="286.25" y="254" width="12.5" height="22" rx="2" class="y"/>
+<rect x="301" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="315.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="330.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="345.25" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="360" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="374.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="389.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="404.25" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="419" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="433.75" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="448.5" y="254" width="12.5" height="22" rx="2" class="off"/>
+<rect x="463.25" y="254" width="12.5" height="22" rx="2" class="off"/>
+</svg>
+<figcaption>Yellow runs for this token. The first two layers do the same amount of work and store the same number of weights.</figcaption>
+</figure>
+
+<p>With 2 of 8 experts there are 28 possible pairs. With 8 of 64, at the same cost, there are more than 4 billion combinations, so experts can specialize more. <a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a> made this case in 2024, and most large models since have many small experts.</p>
+<p>The same paper added <b>shared experts</b>, which run for every token and hold common knowledge, so that the others don't each have to learn it. This isn't settled: OLMoE tried a shared expert and found it <a href="https://arxiv.org/abs/2409.02060">slightly worse</a>.</p>
+<p>For hardware, small experts mean more, smaller pieces of work. That is good for sharing them between cores. A shared expert is predictable, so its weights can stay in fast memory.</p>
+
+<h2>What does an expert replace?</h2>
+<div class="scroll mid" tabindex="0"><table>
+<thead><tr><th>Kind</th><th>The choice</th><th>Example</th></tr></thead>
+<tbody>
+<tr><td><b>Feed-forward experts</b></td><td>Which feed-forward networks a token uses. By far the most common kind</td><td><a href="https://arxiv.org/abs/2401.04088">Mixtral</a>, <a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3</a>, <a href="https://arxiv.org/abs/2409.02060">OLMoE</a></td></tr>
+<tr><td><b>Depth</b></td><td>Whether a token uses a whole block, attention included, or skips it</td><td><a href="https://arxiv.org/abs/2404.02258">Mixture-of-Depths</a></td></tr>
+<tr><td><b>Domain experts</b></td><td>One expert for each kind of text, such as news or medicine. They can be added or removed later</td><td><a href="https://arxiv.org/abs/2108.05036">DEMix</a></td></tr>
+<tr><td><b>Several gates</b></td><td>Each task has its own gate over the same experts. Used for recommendations</td><td><a href="https://research.google/pubs/modeling-task-relationships-in-multi-task-learning-with-multi-gate-mixture-of-experts/">MMoE</a></td></tr>
+<tr><td><b>Images</b></td><td>As the first kind, but the tokens are pieces of an image</td><td><a href="https://arxiv.org/abs/2106.05974">V-MoE</a></td></tr>
+</tbody></table></div>
+
+<p>The <a href="https://arxiv.org/abs/2407.06204">survey by Cai and others</a> sorts many more models by these questions.</p>
+
+<h2>What MoeV supports</h2>
+<p>MoeV runs <b>top-k routing with softmax over feed-forward experts</b>. The number of experts, the number used per token and their size are free. That covers OLMoE, the first real model it aims for.</p>
+<ul>
+<li>A shared expert would be new to the layer, but fits the same tasks: weights applied to all tokens of an expert.</li>
+<li>Other token-choice rules, such as sigmoid scores or hash routing, change only the first step of the layer.</li>
+<li>Soft mixing doesn't fit, because nothing is skipped.</li>
+</ul>
+<p class="note">These three points are an assessment, not a plan. No issue exists for them yet.</p>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

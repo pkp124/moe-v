@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mixture of experts</title>
+<meta name="description" content="How mixture of experts layers route tokens, how load balancing works, and how the idea developed from 1991 to 2026.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>How mixture of experts works</h1>
+<p>A larger model knows more, but each word costs more to compute. Mixture of experts breaks that link: the model grows, and the work per word stays the same.</p>
+</div></header>
+<main id="main">
+<h2>One layer, many small networks</h2>
+<p>In a transformer block, the feed-forward network holds most of the weights, and every token uses all of them. An MoE layer replaces it with many such networks, the <b>experts</b>, and a small <b>router</b> that chooses a few of them for each token. The rest of the transformer stays as it was.</p>
+<figure>
+<svg viewBox="0 0 480 316" role="img" aria-label="A dense layer uses one large network for every token. A mixture of experts layer sends the token through two of eight smaller networks.">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<text x="110" y="20" class="t bold">Dense</text>
+<rect x="70" y="34" width="80" height="32" rx="6" class="b"/>
+<text x="110" y="55" class="t  ">Token</text>
+<path d="M110 66L110 95" class="l " marker-end="url(#a3)"/>
+<rect x="30" y="96" width="160" height="150" rx="6" class="y"/>
+<text x="110" y="158" class="t on ">One large</text>
+<text x="110" y="176" class="t on ">network,</text>
+<text x="110" y="194" class="t on ">always used</text>
+<path d="M110 246L110 275" class="l " marker-end="url(#a3)"/>
+<rect x="70" y="276" width="80" height="32" rx="6" class="b"/>
+<text x="110" y="297" class="t  ">Result</text>
+<text x="360" y="20" class="t bold">Mixture of experts</text>
+<rect x="320" y="34" width="80" height="32" rx="6" class="b"/>
+<text x="360" y="55" class="t  ">Token</text>
+<path d="M360 66L360 83" class="l " marker-end="url(#a3)"/>
+<rect x="310" y="84" width="100" height="30" rx="6" class="b"/>
+<text x="360" y="104" class="t  ">Router</text>
+<path d="M360 114L258 151" class="l q"/>
+<rect x="246" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="258" y="193" class="t  ">1</text>
+<path d="M360 114L287 151" class="l q"/>
+<rect x="275" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="287" y="193" class="t  ">2</text>
+<path d="M360 114L316 151" class="l " marker-end="url(#a3)"/>
+<rect x="304" y="152" width="24" height="72" rx="6" class="y"/>
+<text x="316" y="193" class="t on ">3</text>
+<path d="M316 224L360 275" class="l " marker-end="url(#a3)"/>
+<path d="M360 114L345 151" class="l q"/>
+<rect x="333" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="345" y="193" class="t  ">4</text>
+<path d="M360 114L374 151" class="l q"/>
+<rect x="362" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="374" y="193" class="t  ">5</text>
+<path d="M360 114L403 151" class="l " marker-end="url(#a3)"/>
+<rect x="391" y="152" width="24" height="72" rx="6" class="y"/>
+<text x="403" y="193" class="t on ">6</text>
+<path d="M403 224L360 275" class="l " marker-end="url(#a3)"/>
+<path d="M360 114L432 151" class="l q"/>
+<rect x="420" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="432" y="193" class="t  ">7</text>
+<path d="M360 114L461 151" class="l q"/>
+<rect x="449" y="152" width="24" height="72" rx="6" class="off"/>
+<text x="461" y="193" class="t  ">8</text>
+<rect x="320" y="276" width="80" height="32" rx="6" class="b"/>
+<text x="360" y="297" class="t  ">Result</text>
+</svg>
+<figcaption>Yellow parts run for this token. Grey experts are stored, but do nothing for it.</figcaption>
+</figure>
+
+<h2>How a token finds its experts</h2>
+<figure data-fig="routing">
+<h3>Routing one token</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>The scores are made up. Each token in each layer gets its own, so neighbouring words often use different experts.</figcaption>
+</figure>
+
+<p>The word “expert” promises more than it delivers. Experts are not a chemist and a poet. Nobody assigns them a subject, and what they learn is often about words and grammar. In a study of <a href="https://arxiv.org/abs/2202.08906">ST-MoE</a>, experts in the encoder specialized clearly, but those in the decoder hardly did.</p>
+
+<h2>Stored weights and used weights</h2>
+<figure data-fig="calculator">
+<h3>Build a layer</h3>
+<div class="sliders">
+<label>Experts: <output for="experts">64</output><input type="range" id="experts" min="2" max="256" value="64"></label>
+<label>Used per token: <output for="active">8</output><input type="range" id="active" min="1" max="16" value="8"></label>
+<label>Numbers inside an expert: <output for="hidden">1024</output><input type="range" id="hidden" min="256" max="8192" step="256" value="1024"></label>
+</div>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>Starts with one layer of OLMoE. Each expert has three matrices of 2,048 by the number you choose.</figcaption>
+</figure>
+<p>More experts make the grey bar longer in memory, but not the work per token. That is the point of MoE, and also its price: all those weights have to be stored close enough to be fetched at any moment.</p>
+
+<h2>Keeping the experts busy</h2>
+<p>Left alone, routers collapse. An expert that is chosen often learns faster, and is then chosen more. When OLMoE was trained without balancing, its first layer soon sent <a href="https://arxiv.org/abs/2409.02060">every token to the same expert</a>. There are three common remedies:</p>
+<ul>
+<li><b>An extra loss</b> punishes uneven use during training. This is the classic method, used by <a href="https://arxiv.org/abs/1701.06538">Shazeer and others</a>, <a href="https://arxiv.org/abs/2101.03961">Switch</a> and OLMoE.</li>
+<li><b>A capacity limit</b> fixes how many tokens an expert may take. In <a href="https://arxiv.org/abs/2006.16668">GShard</a>, tokens that don't fit skip the expert.</li>
+<li><b>A bias per expert</b> nudges the choice without touching the loss. <a href="https://arxiv.org/abs/2408.15664">Wang and others</a> proposed it, and DeepSeek-V3 uses it.</li>
+</ul>
+<figure data-fig="balance">
+<h3>Balancing with a bias</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>A simulation with 256 made-up tokens that choose 2 of 8 experts. The bias changes only the choice, not the share that an expert gets in the result.</figcaption>
+</figure>
+
+<p>Balance holds on average over the training data. A single prompt can still be very uneven. In OLMoE, the busiest expert was measured at <a href="https://arxiv.org/abs/2503.05066">more than seven times the average</a>. On hardware, that expert decides when the layer is finished, so <a href="schedules.html">scheduling</a> has to deal with it.</p>
+
+<h2>How the idea grew</h2>
+<ul class="time">
+<li><b>1991: local experts</b> <a href="https://www.cs.toronto.edu/~hinton/absps/jjnh91.html">Jacobs, Jordan, Nowlan and Hinton</a> train several small networks and a gate that divides the cases between them. All networks run every time, so nothing is saved yet.</li>
+<li><b>2013: deeper</b> <a href="https://arxiv.org/abs/1312.4314">Eigen, Ranzato and Sutskever</a> stack mixtures in layers, so that a few experts form many combinations.</li>
+<li><b>2017: sparse</b> <a href="https://arxiv.org/abs/1701.06538">Shazeer and others</a> run only a few of up to thousands of experts, between the layers of a recurrent network. With this, a model of 137 billion weights becomes practical.</li>
+<li><b>2020: inside the transformer</b> <a href="https://arxiv.org/abs/2006.16668">GShard</a> replaces every other feed-forward network with a top-2 MoE layer, and spreads 600 billion weights over 2,048 chips.</li>
+<li><b>2021: simpler</b> <a href="https://arxiv.org/abs/2101.03961">Switch Transformer</a> shows that one expert per token is enough, and passes a trillion weights. <a href="https://arxiv.org/abs/2112.06905">GLaM</a> trains a larger model than GPT-3 with about a third of the energy.</li>
+<li><b>2022: steadier</b> <a href="https://arxiv.org/abs/2202.08906">ST-MoE</a> finds what makes training unstable. <a href="https://arxiv.org/abs/2202.09368">Expert choice</a> turns the routing around.</li>
+<li><b>2024: open models</b> <a href="https://arxiv.org/abs/2401.04088">Mixtral</a> matches much larger dense models. <a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a> cuts experts into smaller pieces and adds shared ones. <a href="https://arxiv.org/abs/2409.02060">OLMoE</a> publishes everything, including data and code. <a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3</a> brings the recipe to 671 billion weights.</li>
+<li><b>2025 and 2026: the usual choice at the top</b> The largest open models are now MoE, with hundreds of experts per layer. <a href="https://arxiv.org/abs/2606.19348">DeepSeek-V4-Pro</a> stores 1.6 trillion weights, and <a href="https://yzhang.site/assets/pubs/techreport/2026/k3.pdf">Kimi K3</a> 2.8 trillion.</li>
+</ul>
+
+<h2>The largest models use 3% to 4% of their weights</h2>
+<div class="scroll big wide" tabindex="0"><table>
+<thead><tr><th>Model</th><th>Year</th><th>Stored weights</th><th>Used per token</th><th>Share used</th><th>Experts per layer</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td><b>GLaM</b></td><td>2021</td><td>1.2T</td><td>97B</td><td>8%<div style="height:8px;background:var(--e0);width:26%"></div></td><td>2 of 64</td><td><a href="https://arxiv.org/abs/2112.06905">paper</a></td></tr>
+<tr><td><b>Mixtral 8x7B</b></td><td>2024</td><td>47B</td><td>13B</td><td>28%<div style="height:8px;background:var(--e0);width:89%"></div></td><td>2 of 8</td><td><a href="https://arxiv.org/abs/2401.04088">paper</a></td></tr>
+<tr><td><b>OLMoE-1B-7B</b></td><td>2024</td><td>6.9B</td><td>1.3B</td><td>19%<div style="height:8px;background:var(--e0);width:60%"></div></td><td>8 of 64</td><td><a href="https://arxiv.org/abs/2409.02060">paper</a></td></tr>
+<tr><td><b>DeepSeek-V3</b></td><td>2024</td><td>671B</td><td>37B</td><td>6%<div style="height:8px;background:var(--e0);width:18%"></div></td><td>8 of 256, plus 1 shared</td><td><a href="https://arxiv.org/abs/2412.19437">paper</a></td></tr>
+<tr><td><b>gpt-oss-120b</b></td><td>2025</td><td>117B</td><td>5.1B</td><td>4%<div style="height:8px;background:var(--e0);width:14%"></div></td><td>4 of 128</td><td><a href="https://www.marktechpost.com/2026/11/08/moe-model-routing-comparison/">comparison</a></td></tr>
+<tr><td><b>DeepSeek-V4-Pro</b></td><td>2026</td><td>1.6T</td><td>49B</td><td>3%<div style="height:8px;background:var(--e0);width:10%"></div></td><td>6 of 384, plus 1 shared</td><td><a href="https://arxiv.org/abs/2606.19348">paper</a></td></tr>
+<tr><td><b>Kimi K3</b></td><td>2026</td><td>2.8T</td><td>104B</td><td>4%<div style="height:8px;background:var(--e0);width:12%"></div></td><td>16 of 896, plus 2 shared</td><td><a href="https://yzhang.site/assets/pubs/techreport/2026/k3.pdf">paper</a></td></tr>
+</tbody></table></div>
+
+<p class="note">“Used” covers the whole model, including attention, so it can't be worked out from the experts alone. T is trillion, B is billion.</p>
+
+<h2>What it costs</h2>
+<ul>
+<li><b>Memory.</b> All experts must be stored, even if one prompt never uses some of them.</li>
+<li><b>Memory traffic.</b> Each token wants other weights, so caches help little.</li>
+<li><b>Uneven work.</b> Which experts are busy is known only once the router has run.</li>
+<li><b>Training.</b> Routing makes it less stable, which is what many of the papers above are about.</li>
+</ul>
+<p>The first three are hardware problems, and the reason that <a href="moev.html">MoeV</a> exists.</p>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

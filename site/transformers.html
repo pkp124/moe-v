@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformers</title>
+<meta name="description" content="How language models got from recurrent networks to the transformer, how attention works, and what changed since 2017.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>Transformers in one page</h1>
+<p>Nearly every large language model is a transformer: a stack of identical blocks that turns the words so far into a guess for the next one.</p>
+</div></header>
+<main id="main">
+<h2>From words to numbers</h2>
+<p>A model works on <b>tokens</b>, which are words or pieces of words. Each token becomes a list of numbers, a <b>vector</b>. In OLMoE, the model that MoeV works towards, it has 2,048 numbers. The model changes these vectors layer by layer, and at the end uses the last one to score every token that could come next.</p>
+<p>The hard part is context. What “it” means depends on the other words, so the vectors have to exchange information. How they do that is the story of the last decade.</p>
+
+<h2>Before 2017, models read word by word</h2>
+<p>A recurrent network keeps one state and updates it with each word. In 2014, <a href="https://arxiv.org/abs/1409.3215">Sutskever, Vinyals and Le</a> translated sentences this way: one network squeezed the whole sentence into a single vector, and another wrote the translation from it.</p>
+<p>A single vector is a bottleneck for long sentences. The same year, <a href="https://arxiv.org/abs/1409.0473">Bahdanau, Cho and Bengio</a> let the second network look back at every input word and decide which ones matter for the next output word. That look back is <b>attention</b>.</p>
+<p>In 2017, <a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a> removed the recurrent network and kept the attention. This is the <b>transformer</b>. All words of a sentence can be processed at the same time, which suits parallel hardware very well.</p>
+<figure data-fig="recurrent">
+<h3>Word by word, or all at once</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>Yellow words have been computed. Attention here looks only at earlier words, as in models that write text.</figcaption>
+</figure>
+
+<h2>How attention works</h2>
+<p>Every token makes three short vectors from its own: a <b>query</b> (what am I looking for?), a <b>key</b> (what do I offer?) and a <b>value</b> (what do I pass on?). Take “The robot dropped the cup because it …”. What is “it”?</p>
+<figure data-fig="attention">
+<h3>“It” looks for its meaning</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>The numbers were chosen for this example, but the calculation is the real one. Scores are divided by the square root of the key length, here 2, before softmax. Only four of the words are shown.</figcaption>
+</figure>
+
+<p>As a formula, for all tokens at once:</p>
+<pre><code>attention(Q, K, V) = softmax(Q Kᵀ / √d) V</code></pre>
+<p>Models run many of these side by side, called <b>heads</b>. Each head can look for something else, such as grammar, names or position.</p>
+
+<h2>The block</h2>
+<p>A transformer repeats one block many times. Each block has two parts. <b>Attention</b> moves information between tokens. The <b>feed-forward network</b> then works on each token by itself. Dashed lines are shortcuts that add a part's input to its result, which keeps deep stacks trainable.</p>
+<figure>
+<svg viewBox="0 0 480 340" role="img" aria-label="The 2017 block normalizes after each addition. Today's block normalizes before attention and before the feed-forward network, and that network is often a mixture of experts.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<text x="110" y="20" class="t bold">2017</text>
+<rect x="20" y="36" width="180" height="34" rx="6" class="b"/>
+<text x="110" y="58" class="t  ">Attention</text>
+<rect x="20" y="96" width="180" height="34" rx="6" class="b"/>
+<text x="110" y="118" class="t  ">Add, then normalize</text>
+<rect x="20" y="156" width="180" height="34" rx="6" class="b"/>
+<text x="110" y="178" class="t  ">Feed-forward</text>
+<rect x="20" y="216" width="180" height="34" rx="6" class="b"/>
+<text x="110" y="238" class="t  ">Add, then normalize</text>
+<path d="M110 70L110 95" class="l " marker-end="url(#a1)"/>
+<path d="M110 130L110 155" class="l " marker-end="url(#a1)"/>
+<path d="M110 190L110 215" class="l " marker-end="url(#a1)"/>
+<path d="M110 250L110 276" class="l " marker-end="url(#a1)"/>
+<path d="M110 30L110 35" class="l "/>
+<path d="M110 33L8 33L8 113L19 113" class="l d" marker-end="url(#a1)"/>
+<path d="M110 143L8 143L8 233L19 233" class="l d" marker-end="url(#a1)"/>
+<text x="370" y="20" class="t bold">Today</text>
+<rect x="280" y="36" width="180" height="34" rx="6" class="b"/>
+<text x="370" y="58" class="t  ">Normalize</text>
+<rect x="280" y="84" width="180" height="34" rx="6" class="b"/>
+<text x="370" y="106" class="t  ">Attention</text>
+<rect x="355" y="138" width="30" height="26" rx="6" class="b"/>
+<text x="370" y="156" class="t  ">+</text>
+<rect x="280" y="186" width="180" height="34" rx="6" class="b"/>
+<text x="370" y="208" class="t  ">Normalize</text>
+<rect x="280" y="234" width="180" height="34" rx="6" class="y"/>
+<text x="370" y="256" class="t on ">Feed-forward or MoE</text>
+<rect x="355" y="288" width="30" height="26" rx="6" class="b"/>
+<text x="370" y="306" class="t  ">+</text>
+<path d="M370 70L370 83" class="l " marker-end="url(#a1)"/>
+<path d="M370 118L370 137" class="l " marker-end="url(#a1)"/>
+<path d="M370 164L370 185" class="l " marker-end="url(#a1)"/>
+<path d="M370 220L370 233" class="l " marker-end="url(#a1)"/>
+<path d="M370 268L370 287" class="l " marker-end="url(#a1)"/>
+<path d="M370 314L370 336" class="l " marker-end="url(#a1)"/>
+<path d="M370 30L270 30L270 151L354 151" class="l d" marker-end="url(#a1)"/>
+<path d="M370 175L270 175L270 301L354 301" class="l d" marker-end="url(#a1)"/>
+</svg>
+<figcaption>The block of 2017 and a typical one today. The yellow part is where mixture of experts comes in.</figcaption>
+</figure>
+
+<p>The feed-forward network holds most of the weights. Today it usually has three matrices. Two of them, <b>gate</b> and <b>up</b>, widen the vector. Their results are multiplied, and <b>down</b> brings it back to its old size. An expert in an MoE model is one such network, so remember these names: MoeV cuts its work along them.</p>
+<figure>
+<svg viewBox="0 0 480 214" role="img" aria-label="The input goes through the gate and up matrices. Their results are multiplied, and the down matrix brings them back to the original size.">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<rect x="4" y="84" width="64" height="46" rx="6" class="b"/>
+<text x="36" y="112" class="t  ">Token</text>
+<path d="M68 98L109 58" class="l " marker-end="url(#a2)"/>
+<path d="M68 116L109 158" class="l " marker-end="url(#a2)"/>
+<rect x="110" y="34" width="92" height="46" rx="6" class="b"/>
+<text x="156" y="62" class="t  ">Gate</text>
+<rect x="110" y="136" width="92" height="46" rx="6" class="b"/>
+<text x="156" y="164" class="t  ">Up</text>
+<path d="M202 57L225 57" class="l " marker-end="url(#a2)"/>
+<rect x="226" y="34" width="62" height="46" rx="6" class="b"/>
+<text x="257" y="62" class="t  ">SiLU</text>
+<path d="M288 57L322 94" class="l " marker-end="url(#a2)"/>
+<path d="M202 159L322 120" class="l " marker-end="url(#a2)"/>
+<rect x="322" y="90" width="34" height="34" rx="6" class="b"/>
+<text x="339" y="112" class="t  ">×</text>
+<path d="M356 107L377 107" class="l " marker-end="url(#a2)"/>
+<rect x="378" y="84" width="96" height="46" rx="6" class="b"/>
+<text x="426" y="112" class="t  ">Down</text>
+<text x="156" y="24" class="t s m">wider</text>
+<text x="426" y="150" class="t s m">back to size</text>
+</svg>
+<figcaption>A gated feed-forward network. SiLU is a simple curve that lets positive numbers through and mostly blocks negative ones.</figcaption>
+</figure>
+
+<h2>What changed since 2017</h2>
+<div class="scroll mid" tabindex="0"><table>
+<thead><tr><th>Part</th><th>2017</th><th>Common today</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Normalization</td><td>After each part</td><td>Before each part, with <a href="https://arxiv.org/abs/1910.07467">RMSNorm</a></td><td>Training is more stable, and it costs less</td></tr>
+<tr><td>Feed-forward</td><td>Two matrices and ReLU</td><td>Three matrices with a gate, <a href="https://arxiv.org/abs/2002.05202">SwiGLU</a></td><td>Better quality for the same size</td></tr>
+<tr><td>Position</td><td>Added to the input</td><td>Rotates queries and keys, <a href="https://arxiv.org/abs/2104.09864">RoPE</a></td><td>Captures the distance between words</td></tr>
+<tr><td>Attention</td><td>Each head has its own keys and values</td><td>Heads share them in groups, <a href="https://arxiv.org/abs/2305.13245">GQA</a></td><td>A smaller cache, so less memory traffic</td></tr>
+<tr><td>Shape</td><td>Encoder and decoder</td><td>Decoder only</td><td>One model for reading and writing</td></tr>
+<tr><td>Feed-forward size</td><td>Every token uses all of it</td><td>Often a <a href="moe.html">mixture of experts</a></td><td>More weights without more work per token</td></tr>
+</tbody></table></div>
+
+<p><a href="https://arxiv.org/abs/2302.13971">LLaMA</a> (2023) combined the first three, and many open models have followed it.</p>
+
+<h2>Milestones</h2>
+<ul class="time">
+<li><b>2014: attention</b> <a href="https://arxiv.org/abs/1409.0473">Bahdanau and others</a> add it to a recurrent translation model.</li>
+<li><b>2017: the transformer</b> <a href="https://arxiv.org/abs/1706.03762">Vaswani and others</a> build a translation model from attention alone. The large version trained for 3.5 days on eight GPUs.</li>
+<li><b>2018: pre-training</b> <a href="https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf">GPT</a> keeps only the decoder and learns by predicting the next word. <a href="https://arxiv.org/abs/1810.04805">BERT</a> keeps only the encoder and learns by filling in missing words.</li>
+<li><b>2020: scale</b> <a href="https://arxiv.org/abs/2001.08361">Scaling laws</a> show that quality improves predictably with size, data and computing power. <a href="https://arxiv.org/abs/2005.14165">GPT-3</a>, with 175 billion weights, learns new tasks from a few examples in its prompt.</li>
+<li><b>2022: balance</b> <a href="https://arxiv.org/abs/2203.15556">Chinchilla</a> shows that data should grow along with the model. With 70 billion weights it beats much larger ones.</li>
+<li><b>Since then</b> The largest open models have moved to mixture of experts. <a href="moe.html">The next page</a> has that story.</li>
+</ul>
+
+<h2>Reading and writing are different work</h2>
+<p>A model first reads your whole prompt, and then writes one token at a time. It keeps the keys and values of earlier tokens in a <b>KV cache</b>, so it doesn't compute them again.</p>
+<figure data-fig="generation">
+<h3>One step for the prompt, one for each new token</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>“K V” are the stored keys and values. A real model has such a cache in every layer.</figcaption>
+</figure>
+
+<p class="key">Reading a prompt uses each weight for many tokens, so arithmetic is the limit. Writing uses each weight for one token, so fetching weights from memory is the limit. This difference comes back on every later page.</p>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

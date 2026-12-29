@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoeV</title>
+<meta name="description" content="What the MoeV project wants to achieve, how it is designed, and what works today.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>MoeV: one model, unequal cores</h1>
+<p>MoeV is an open source project that runs mixture of experts models on RISC-V systems whose cores have different vector lengths.</p>
+</div></header>
+<main id="main">
+<h2>What the project wants to achieve</h2>
+<p>A chip with narrow and wide cores usually uses one kind for a job and leaves the other waiting, or needs hand-tuned code for each mix. MoeV looks for a way to program them together:</p>
+<ul>
+<li><b>Every core helps.</b> Any core can take any piece of work, and slower cores take fewer pieces.</li>
+<li><b>One copy of the weights.</b> Experts for OLMoE take 6.4 GB. A second copy for the other kind of core would double that.</li>
+<li><b>The same result everywhere.</b> Down to the last bit, on every mix of cores, so that mistakes are easy to find.</li>
+<li><b>Hardware in one file.</b> A new system is a new description, not new code.</li>
+<li><b>Schedules you can swap.</b> Who computes what, and when, can change without touching the rest.</li>
+</ul>
+<p>It is a research prototype. It runs on simulators, not on a chip yet.</p>
+
+<h2>The design in one picture</h2>
+<figure>
+<svg viewBox="0 0 480 386" role="img" aria-label="A system file describes the hardware, and a schedule says how to use it. The runtime hands out tasks to kernels, which share one copy of the weights.">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<rect x="10" y="6" width="220" height="58" rx="6" class="b"/>
+<text x="120" y="31" class="t  ">System file</text>
+<text x="120" y="49" class="t  ">cores, memory</text>
+<rect x="250" y="6" width="220" height="58" rx="6" class="b"/>
+<text x="360" y="31" class="t  ">Schedule</text>
+<text x="360" y="49" class="t  ">order, who may run what</text>
+<path d="M120 64L120 93" class="l " marker-end="url(#a2)"/>
+<rect x="10" y="94" width="220" height="40" rx="6" class="b"/>
+<text x="120" y="119" class="t  ">Generated C tables</text>
+<path d="M120 134L120 163" class="l " marker-end="url(#a2)"/>
+<path d="M360 64L360 163" class="l " marker-end="url(#a2)"/>
+<rect x="10" y="164" width="460" height="46" rx="6" class="y"/>
+<text x="240" y="192" class="t on bold">MoeV runtime: hands out tasks</text>
+<path d="M130 210L130 239" class="l " marker-end="url(#a2)"/>
+<path d="M350 210L350 239" class="l " marker-end="url(#a2)"/>
+<rect x="20" y="240" width="212" height="58" rx="6" class="b"/>
+<text x="126" y="265" class="t  ">Kernel for VLEN 256</text>
+<text x="126" y="283" class="t  ">narrow cores</text>
+<rect x="248" y="240" width="212" height="58" rx="6" class="b"/>
+<text x="354" y="265" class="t  ">Kernel for VLEN 1024</text>
+<text x="354" y="283" class="t  ">wide cores</text>
+<path d="M130 331L130 300" class="l " marker-end="url(#a2)"/>
+<path d="M350 331L350 300" class="l " marker-end="url(#a2)"/>
+<rect x="20" y="332" width="440" height="46" rx="6" class="b"/>
+<text x="240" y="360" class="t  ">One copy of the weights, 64 columns wide</text>
+</svg>
+<figcaption>The system file says what exists, and the schedule says how it is used. A <b>kernel</b> is the small, hand-tuned function that multiplies weights and tokens.</figcaption>
+</figure>
+
+<h2>Cut experts into small tasks</h2>
+<p>Threads can't move between narrow and wide cores, so MoeV moves work instead. It pins one worker to each core, and cuts every expert into tasks.</p>
+<figure>
+<svg viewBox="0 0 480 276" role="img" aria-label="Each matrix of an expert is cut into panels of 64 columns. One panel, applied to all tokens of the expert, is one task.">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<text x="82" y="20" class="t bold">Expert</text>
+<rect x="20" y="34" width="124" height="60" rx="6" class="b"/>
+<text x="82" y="69" class="t  ">Gate</text>
+<rect x="20" y="102" width="124" height="60" rx="6" class="b"/>
+<text x="82" y="137" class="t  ">Up</text>
+<rect x="20" y="170" width="124" height="60" rx="6" class="b"/>
+<text x="82" y="205" class="t  ">Down</text>
+<text x="300" y="20" class="t bold">Panels: one task each</text>
+<path d="M146 64L176 64" class="l " marker-end="url(#a3)"/>
+<rect x="184" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="218.5" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="253" y="34" width="31.5" height="60" rx="2" class="y"/>
+<rect x="287.5" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="322" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="356.5" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="391" y="34" width="31.5" height="60" rx="2" class="b"/>
+<rect x="425.5" y="34" width="31.5" height="60" rx="2" class="b"/>
+<path d="M146 132L176 132" class="l " marker-end="url(#a3)"/>
+<rect x="184" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="218.5" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="253" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="287.5" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="322" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="356.5" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="391" y="102" width="31.5" height="60" rx="2" class="b"/>
+<rect x="425.5" y="102" width="31.5" height="60" rx="2" class="b"/>
+<path d="M146 200L176 200" class="l " marker-end="url(#a3)"/>
+<rect x="184" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="201.25" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="218.5" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="235.75" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="253" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="270.25" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="287.5" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="304.75" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="322" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="339.25" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="356.5" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="373.75" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="391" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="408.25" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="425.5" y="170" width="14.25" height="60" rx="2" class="b"/>
+<rect x="442.75" y="170" width="14.25" height="60" rx="2" class="b"/>
+<text x="240" y="264" class="t s">Yellow is one task: 64 columns, for all tokens of this expert</text>
+</svg>
+<figcaption>In OLMoE, gate and up have 16 panels each and down has 32. The picture shows half of them.</figcaption>
+</figure>
+
+<p>Why this cut? A task reads its weights once and uses them for all tokens of the expert, so nothing is fetched twice. Each task also writes its own columns of the result, so two cores never write to the same place. <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0014-tiling-and-transfers.md">ADR 0014</a> compares it with other cuts.</p>
+
+<h2>Run one layer</h2>
+<figure>
+<svg viewBox="0 0 480 170" role="img" aria-label="Tokens are routed, the active experts are cut into tasks, cores take tasks from a shared list, and the results are added in expert order.">
+<defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<rect x="10" y="10" width="130" height="60" rx="6" class="y"/>
+<text x="75" y="36" class="t on ">1. Route</text>
+<text x="75" y="54" class="t on ">each token</text>
+<rect x="175" y="10" width="130" height="60" rx="6" class="b"/>
+<text x="240" y="36" class="t  ">2. Cut</text>
+<text x="240" y="54" class="t  ">into tasks</text>
+<rect x="340" y="10" width="130" height="60" rx="6" class="b"/>
+<text x="405" y="36" class="t  ">3. Shared list</text>
+<text x="405" y="54" class="t  ">gate, up, down</text>
+<path d="M140 40L174 40" class="l " marker-end="url(#a4)"/>
+<path d="M305 40L339 40" class="l " marker-end="url(#a4)"/>
+<path d="M405 70L405 99" class="l " marker-end="url(#a4)"/>
+<rect x="175" y="100" width="295" height="60" rx="6" class="y"/>
+<text x="322.5" y="126" class="t on ">4. Each core takes the next task</text>
+<text x="322.5" y="144" class="t on ">until none is left</text>
+<path d="M174 130L141 130" class="l " marker-end="url(#a4)"/>
+<rect x="10" y="100" width="130" height="60" rx="6" class="b"/>
+<text x="75" y="126" class="t  ">5. Add results</text>
+<text x="75" y="144" class="t  ">in expert order</text>
+</svg>
+<figcaption>Down tasks wait until the gate and up tasks of the same expert are done.</figcaption>
+</figure>
+
+<p>Taking a task means adding 1 to a shared counter, which costs less than 100 cycles even with 16 cores asking at once. A task takes tens of thousands. <a href="schedules.html">The next page</a> lets you try this schedule against others.</p>
+
+<h2>Store the weights once</h2>
+<p>Weights lie in panels that are 64 columns wide, on every system. Narrow cores combine registers to cover a row, and wide cores use part of one, as <a href="hardware.html">shown before</a>. This works without waste while the largest VLEN is at most four times the smallest.</p>
+<p>It has a price. A wide core would be faster with panels of 128 columns: with 64 it loses 14% of its speed with weights in L1, and 28% in L2. The project chose to pay that, because the alternative is a second copy of the weights (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0002-shared-weight-layout.md">ADR 0002</a>).</p>
+
+<h2>The same bits on every system</h2>
+<p>Computers round when they add fractions, so the order of additions can change the last digits. MoeV avoids that:</p>
+<ul>
+<li>Weights and inputs are whole numbers of 8 bits, so the large sums are exact.</li>
+<li>The few steps with fractions run in a fixed order, whichever core finishes first.</li>
+<li>Any schedule must give the same bits. If a change alters the result, it is a mistake, and a test finds it.</li>
+</ul>
+
+<h2>Describe the hardware in a file</h2>
+<p>This is a shortened version of the system with one narrow and one wide core. The simulator, the memory map and the C tables that the runtime reads all come from it.</p>
+<pre tabindex="0"><code>cores:
+  narrow: { count: 1, isa: rv64gcv, vlen: 256 }
+  wide:   { count: 1, isa: rv64gcv, vlen: 1024 }
+
+memory:
+  l1:   { kind: cache, per: core,   size: 32kB }
+  l2:   { kind: cache, per: class,  size: { narrow: 256kB, wide: 512kB } }
+  l3:   { kind: cache, per: system, size: 2MB }
+  dram: { kind: dram, type: LPDDR5_6400, channels: 2 }</code></pre>
+<p>Nothing about scheduling belongs in this file. The test is simple: would the field change if the same chip ran another schedule? Then it goes in the schedule (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0015-schedule-separate.md">ADR 0015</a>).</p>
+
+<h2>What works today</h2>
+<p class="note">As of 29 December 2026. The <a href="https://github.com/pkp124/moe-v/milestones">milestones</a> show the current state.</p>
+<figure>
+<svg viewBox="0 0 480 116" role="img" aria-label="Steps one and two are done, step three is under way, step four comes later.">
+<defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<rect x="4" y="8" width="112" height="74" rx="6" class="y"/>
+<text x="60" y="41" class="t on s">1. Kernels</text>
+<text x="60" y="59" class="t on s">one core</text>
+<text x="60" y="106" class="t bold">done</text>
+<rect x="124" y="8" width="112" height="74" rx="6" class="y"/>
+<text x="180" y="41" class="t on s">2. Runtime</text>
+<text x="180" y="59" class="t on s">1 narrow, 1 wide</text>
+<text x="180" y="106" class="t bold">done</text>
+<rect x="244" y="8" width="112" height="74" rx="6" class="b"/>
+<text x="300" y="41" class="t  s">3. Schedules</text>
+<text x="300" y="59" class="t  s">more cores</text>
+<text x="300" y="106" class="t bold">now</text>
+<rect x="364" y="8" width="112" height="74" rx="6" class="g"/>
+<text x="420" y="41" class="t  s">4. OLMoE</text>
+<text x="420" y="59" class="t  s">a real model</text>
+<text x="420" y="106" class="t bold">later</text>
+</svg>
+<figcaption>The four steps of the prototype.</figcaption>
+</figure>
+
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Part</th><th>State</th></tr></thead>
+<tbody>
+<tr><td>Kernels for VLEN 256 and 1024, and plain C as reference</td><td>Built. Results match exactly on QEMU and gem5</td></tr>
+<tr><td>Runtime with a shared list and replaceable schedules</td><td>Built. Tested on six systems, from one core to two of each kind</td></tr>
+<tr><td>A whole MoE layer, and a small model of two such layers</td><td>Built. Same bits on x86, QEMU and gem5. Random weights, no attention</td></tr>
+<tr><td>Prefetching weights inside the kernels</td><td>Built. One token went from 1.19 to 0.36 million cycles in a test with two cores</td></tr>
+<tr><td>Cutting panels that don't fit in a core's fast memory</td><td>In progress, <a href="https://github.com/pkp124/moe-v/issues/18">issue 18</a></td></tr>
+<tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a></td></tr>
+<tr><td>Scratchpads filled by a DMA engine</td><td>Designed, not built, <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0011-dma.md">ADR 0011</a></td></tr>
+<tr><td>OLMoE-1B-7B with its real weights, including attention</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/10">issue 10</a> and <a href="https://github.com/pkp124/moe-v/issues/24">issue 24</a></td></tr>
+<tr><td>A language for schedules</td><td>An idea, waits for the comparison, <a href="https://github.com/pkp124/moe-v/issues/16">issue 16</a></td></tr>
+</tbody></table></div>
+
+<p>Two simulators do different jobs. <b>QEMU</b> is fast and shows that results are right, but says nothing about speed. <b>gem5</b> models caches and memory, so it can compare options, but it doesn't predict a real chip.</p>
+
+<h2>Go deeper</h2>
+<ul>
+<li><a href="https://github.com/pkp124/moe-v/blob/main/docs/design.md">Design overview</a> and the <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/README.md">decision records</a>, which compare the options for each choice</li>
+<li><a href="https://github.com/pkp124/moe-v#readme">README</a>, to build it and run the tests</li>
+<li><a href="https://github.com/pkp124/moe-v/blob/main/docs/process.md">How work gets done</a>, to contribute</li>
+</ul>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

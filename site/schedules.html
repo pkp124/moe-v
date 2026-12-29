@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedules</title>
+<meta name="description" content="Schedule patterns for mixture of experts on different platforms, with a simulator to compare them.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>Who computes what, and when</h1>
+<p>After routing, a layer is a pile of tasks. A schedule decides which core runs each one, in what order, and when its weights are fetched.</p>
+</div></header>
+<main id="main">
+<h2>Try it</h2>
+<p>One layer with eight experts, A to H. Strong colours are gate and up tasks, and paler ones are the down tasks that wait for them. Change the speed of the wide cores and see which schedules cope.</p>
+<figure data-fig="schedule" class="wide">
+<div class="sliders">
+<label>System <select id="system" style="width:100%"></select></label>
+<label>Work <select id="load" style="width:100%"></select></label>
+<label>Schedule <select id="policy" style="width:100%"></select></label>
+<label>A wide core turns out to be <output for="ratio">2.4x</output> as fast<input type="range" id="ratio" min="0.7" max="4" step="0.1" value="2.4"></label>
+</div>
+<div class="ctl" style="margin:0 0 14px"><button class="go">Play</button></div>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>A small model in your browser that counts arithmetic only. It ignores memory and the time to take a task. The plan believes that a wide core is 2.4 times as fast, which is what gem5 measured with weights in L1.</figcaption>
+</figure>
+<p>Two things stand out. Handing out whole experts wastes the most time, because one busy expert keeps its core working long after the others are done. And a plan is only as good as its guess. The shared list needs no guess: a core that is slower than expected simply comes back later for its next task.</p>
+
+<h2>The patterns</h2>
+<div class="scroll big wide" tabindex="0"><table>
+<thead><tr><th>Pattern</th><th>How it works</th><th>Good when</th><th>Weak when</th></tr></thead>
+<tbody>
+<tr><td><b>Equal split</b></td><td>Every core gets the same amount of work in advance</td><td>All cores are equal and nothing else slows them down</td><td>Cores differ</td></tr>
+<tr><td><b>Planned split</b></td><td>Work is divided in advance by measured speed</td><td>Speeds are known and stay the same, as in many fixed networks</td><td>Speed depends on where the data is</td></tr>
+<tr><td><b>Shared list</b></td><td>Tasks are sorted once. Each core takes the next one by adding 1 to a counter</td><td>All tasks are known at the start, as after routing</td><td>So many cores that the counter itself becomes busy</td></tr>
+<tr><td><b>Work stealing</b></td><td>Each core has its own list, and takes from others when it is empty</td><td>Tasks appear while others run</td><td>It gains nothing if all tasks are known, and is hard to get right</td></tr>
+<tr><td><b>List per processor</b></td><td>A shared list for each group of cores. An empty group takes from another</td><td>Each processor has its own memory</td><td>One memory for all: no gain</td></tr>
+<tr><td><b>Fixed places</b></td><td>Some experts may run only on some cores</td><td>Weights are stored for one kind of core, or kept in its memory</td><td>Popular experts then overload their cores</td></tr>
+<tr><td><b>Pipeline</b></td><td>Cores pass results directly to each other, each doing one stage</td><td>Large scratchpads and fast links between cores</td><td>Uneven stages. The slowest one sets the pace</td></tr>
+</tbody></table></div>
+
+<p>MoeV's first schedule is the shared list. <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0013-scheduling.md">ADR 0013</a> compares it with the others.</p>
+
+<h2>What the study found</h2>
+<figure>
+<h3>Time for one OLMoE layer, 1.00 is the best possible</h3>
+<div class="bars"><div><span>Equal split</span><i class="dim" style="width:96.6%"></i><span>1.69</span></div><div><span>Planned, 30% off</span><i class="dim" style="width:85.1%"></i><span>1.49</span></div><div><span>Planned, 10% off</span><i class="dim" style="width:65.7%"></i><span>1.15</span></div><div><span>Shared, largest first</span><i class="" style="width:64.6%"></i><span>1.13</span></div><div><span>Planned, exact</span><i class="dim" style="width:63.4%"></i><span>1.11</span></div><div><span>Shared, mixed order</span><i class="" style="width:58.3%"></i><span>1.02</span></div><div><span>Work stealing, mixed</span><i class="dim" style="width:58.3%"></i><span>1.02</span></div><div><span>List per processor, mixed</span><i class="dim" style="width:58.3%"></i><span>1.02</span></div></div>
+
+<figcaption>Prompt of 128 tokens on 8 narrow and 8 wide cores. This comes from a <a href="https://github.com/pkp124/moe-v/blob/main/docs/studies/scheduling/README.md">model of cores and memory</a> with speeds measured on gem5, not from a run of the whole system. It assumes a DMA that fetches one block ahead. Differences below about 0.03 mean nothing.</figcaption>
+</figure>
+<p>The shared list, work stealing and a list per processor are equally fast, so MoeV uses the simplest. <b>Mixed order</b>, which alternates large and small tasks, helps because large ones keep the cores busy while small ones keep the memory busy.</p>
+<p>With the prefetching that is built today, the same model puts the shared list at 1.19. The goal is 1.15, and a real comparison on 16 simulated cores is still to come (<a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a>).</p>
+
+<h2>Fetch weights before they are needed</h2>
+<p>Order is half of a schedule. The other half is getting the weights there in time.</p>
+<figure data-fig="fetch">
+<h3>Five blocks of weights</h3>
+<label>Copying a block takes <output>1.0x</output> as long as computing with it<input type="range" min="0.2" max="2" step="0.1" value="1"></label>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>An idealized picture. Numbers count the time to compute one block as 1. The second method needs fast memory for two blocks, the third only for a few rows.</figcaption>
+</figure>
+<p>MoeV first tried the second method on caches, and it disappointed. Two blocks filled the whole L2 cache, so each new block pushed out the one that was needed next. The third method took a third of the time for one token, and it is now the default on caches (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0016-kernels-prefetch.md">ADR 0016</a>). On a scratchpad nothing is pushed out by surprise, so there the plan is still one block ahead.</p>
+
+<h2>Which schedule for which platform?</h2>
+<div class="scroll big wide" tabindex="0"><table>
+<thead><tr><th>Platform</th><th>Schedule</th><th>Fetching</th><th>State in MoeV</th></tr></thead>
+<tbody>
+<tr><td><b>One core</b></td><td>The list, in any order</td><td>Kernel, 16 rows ahead</td><td>Built, tested on gem5</td></tr>
+<tr><td><b>Equal cores with caches</b></td><td>Shared list, mixed order</td><td>Kernel, 16 rows ahead</td><td>Built, tested with two cores</td></tr>
+<tr><td><b>Narrow and wide cores with caches</b></td><td>The same. Wide cores take more tasks by themselves</td><td>Kernel, 16 rows ahead</td><td>Built, tested up to two of each</td></tr>
+<tr><td><b>Many cores that share an L2</b></td><td>The same, with each panel cut into blocks that fit a core's share</td><td>Kernel. Space between panels, so that cores don't disturb each other in DRAM</td><td>Cutting is in progress, <a href="https://github.com/pkp124/moe-v/issues/18">issue 18</a>. Space between panels is planned, <a href="https://github.com/pkp124/moe-v/issues/26">issue 26</a></td></tr>
+<tr><td><b>Cores with scratchpads and a DMA</b></td><td>Shared list, but each core claims one task ahead</td><td>DMA, one block ahead</td><td>The runtime can claim ahead. The DMA doesn't exist yet</td></tr>
+<tr><td><b>Processors with their own memory</b></td><td>A list per processor, with experts placed near their weights</td><td>Depends on the memory</td><td>Possible with a custom function, not tried</td></tr>
+<tr><td><b>Vector lengths more than 4 times apart, or matrix units</b></td><td>Experts tied to the cores that their weights are stored for</td><td>As above</td><td>The runtime can limit experts to cores. A second layout doesn't exist</td></tr>
+<tr><td><b>Cores linked in a chain</b></td><td>Pipeline</td><td>Core to core</td><td>Needs the schedule language, <a href="https://github.com/pkp124/moe-v/issues/16">issue 16</a></td></tr>
+</tbody></table></div>
+
+<p>Rows that aren't marked as built are expectations from the design, not results.</p>
+<p class="key">For writing one token, most schedules are about equally good, because every core waits for the same memory. Schedules matter most when reading prompts.</p>
+<p>Others have met the same problem. <a href="https://madsys.cs.tsinghua.edu.cn/publication/ktransformers-unleashing-the-full-potential-of-cpu/gpu-hybrid-inference-for-moe-models/SOSP25-chen.pdf">KTransformers</a> keeps experts in the large memory of a PC's processor and runs attention on its GPU. Its processor threads also take small expert tasks from a shared queue.</p>
+
+<h2>Write your own</h2>
+<p>All scheduling choices sit in one C struct. An empty one is valid, and gives the shared list in mixed order.</p>
+<pre tabindex="0"><code>moev_schedule largest_first = {
+    .order = MOEV_ORDER_LARGEST_FIRST,
+};
+
+moev_schedule only_some_cores = {
+    .expert_harts = allowed, /* for each expert, one bit per core */
+};
+
+moev_schedule my_own = {
+    .next_task = take_next, /* your function */
+    .state = &amp;my_state,
+};</code></pre>
+<p>A schedule can change the speed, but never the result. The runtime makes every task wait for the ones it depends on, and reports tasks that were skipped or run twice. See <a href="https://github.com/pkp124/moe-v/blob/main/include/moev/schedule.h">schedule.h</a> for the rules.</p>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

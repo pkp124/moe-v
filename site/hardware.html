@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoE on hardware</title>
+<meta name="description" content="Why mixture of experts models wait for memory, what RISC-V vector length means, and why mixed cores make scheduling hard.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>MoE on hardware</h1>
+<p>The arithmetic of an MoE model is simple. Getting the right weights to the right core in time is not.</p>
+</div></header>
+<main id="main">
+<h2>One expert is larger than every cache</h2>
+<p>Take OLMoE-1B-7B, the model that MoeV works towards. An expert has three matrices of 2,048 by 1,024. With one byte per weight, called <b>int8</b>, that is 6.3 MB. A layer has 64 experts, and the model has 16 layers, so all experts together take 6.4 GB.</p>
+<figure>
+<svg viewBox="0 0 480 292" role="img" aria-label="Memory levels from small and fast to large and slow. One expert is larger than every cache.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<rect x="175.0" y="6" width="130" height="46" rx="6" class="b"/>
+<text x="240" y="26" class="t bold ">Registers</text>
+<text x="240" y="44" class="t s ">sums</text>
+<rect x="145.0" y="64" width="190" height="46" rx="6" class="b"/>
+<text x="240" y="84" class="t bold ">L1, 32 kB</text>
+<text x="240" y="102" class="t s ">0.5% of an expert</text>
+<path d="M240 63L240 53" class="l " marker-end="url(#a1)"/>
+<rect x="110.0" y="122" width="260" height="46" rx="6" class="b"/>
+<text x="240" y="142" class="t bold ">L2, 256 to 512 kB</text>
+<text x="240" y="160" class="t s ">4% to 8% of an expert</text>
+<path d="M240 121L240 111" class="l " marker-end="url(#a1)"/>
+<rect x="70.0" y="180" width="340" height="46" rx="6" class="b"/>
+<text x="240" y="200" class="t bold ">Shared L3, 2 MB</text>
+<text x="240" y="218" class="t s ">a third of an expert</text>
+<path d="M240 179L240 169" class="l " marker-end="url(#a1)"/>
+<rect x="20.0" y="238" width="440" height="46" rx="6" class="y"/>
+<text x="240" y="258" class="t bold on">DRAM</text>
+<text x="240" y="276" class="t s on">all 6.4 GB of experts</text>
+<path d="M240 237L240 227" class="l " marker-end="url(#a1)"/>
+</svg>
+<figcaption>Memory of the systems that MoeV simulates. Each level is larger and slower than the one above it.</figcaption>
+</figure>
+
+<p>A token uses 8 experts in each of 16 layers. That is 805 MB of weights for a single token, and the next token may want others. At 11 GB per second, which is what 16 simulated cores reach together, fetching them takes at least 73 milliseconds, however fast the cores are.</p>
+<p class="key">When a model writes one token at a time, its speed is set by memory. Faster arithmetic doesn't help until the weights arrive sooner.</p>
+
+<h2>Waiting for weights, measured</h2>
+<p>These are int8 multiply-adds per cycle for one token on two simulated cores. The first chart shows plain code. The farther away the weights are, the longer the core waits for each piece.</p>
+<figure class="wide">
+<div class="legend"><span><i></i>Narrow core, VLEN 256</span><span><i class="w"></i>Wide core, VLEN 1024</span></div>
+<div class="pair"><div><h3>Load weights when needed</h3><div class="bars"><div><span>Narrow, L1</span><i class="" style="width:66.6%"></i><span>3.73</span></div><div><span>Narrow, L2</span><i class="" style="width:35.9%"></i><span>2.01</span></div><div><span>Narrow, L3</span><i class="" style="width:15.4%"></i><span>0.86</span></div><div><span>Narrow, DRAM</span><i class="" style="width:6.6%"></i><span>0.37</span></div><div><span>Wide, L1</span><i class="w" style="width:98.4%"></i><span>5.51</span></div><div><span>Wide, L2</span><i class="w" style="width:43.2%"></i><span>2.42</span></div><div><span>Wide, L3</span><i class="w" style="width:16.6%"></i><span>0.93</span></div><div><span>Wide, DRAM</span><i class="w" style="width:7.0%"></i><span>0.39</span></div></div>
+</div><div><h3>Ask for them 16 rows early</h3><div class="bars"><div><span>Narrow, L1</span><i class="" style="width:57.0%"></i><span>3.19</span></div><div><span>Narrow, L2</span><i class="" style="width:57.1%"></i><span>3.20</span></div><div><span>Narrow, L3</span><i class="" style="width:57.5%"></i><span>3.22</span></div><div><span>Narrow, DRAM</span><i class="" style="width:54.8%"></i><span>3.07</span></div><div><span>Wide, L1</span><i class="w" style="width:75.7%"></i><span>4.24</span></div><div><span>Wide, L2</span><i class="w" style="width:76.4%"></i><span>4.28</span></div><div><span>Wide, L3</span><i class="w" style="width:76.4%"></i><span>4.28</span></div><div><span>Wide, DRAM</span><i class="w" style="width:62.3%"></i><span>3.49</span></div></div>
+</div></div>
+<figcaption>Measured on the gem5 simulator with one token. <a href="https://github.com/pkp124/moe-v/blob/main/docs/studies/scheduling/results-gem5.txt">Source data</a>. Asking early costs a little when the weights are already in L1, and gains up to nine times when they are not.</figcaption>
+</figure>
+<p>Asking for data before it is needed is called <b>prefetching</b>. It works because a core can wait for many pieces at once, if it knows which ones. An MoE model knows them only after routing.</p>
+
+<h2>Two kinds of work</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th></th><th>Reading a prompt</th><th>Writing one token</th></tr></thead>
+<tbody>
+<tr><td>Tokens per expert</td><td>Many, but uneven</td><td>One</td></tr>
+<tr><td>Each weight is used</td><td>Many times, once it has arrived</td><td>Once</td></tr>
+<tr><td>The limit</td><td>Arithmetic</td><td>Memory</td></tr>
+<tr><td>What helps</td><td>Sharing the work evenly between cores</td><td>Fetching weights early</td></tr>
+</tbody></table></div>
+
+<h2>Cores that differ in vector length</h2>
+<p>A <b>vector instruction</b> works on many numbers at once. RISC-V lets chip makers choose how many bits a vector register has, the <b>VLEN</b>. The same program can then run on a small and on a large core.</p>
+<p>Some chips combine both. The <a href="https://cdn-resource.spacemit.com/file/chip/K3/k3_datasheet_en.pdf">SpacemiT K3</a> has eight cores with VLEN 256 and eight with VLEN 1024. MoeV calls them <b>narrow</b> and <b>wide</b>. This brings three problems:</p>
+<ul>
+<li><b>Threads can't move.</b> A program that is using vector registers can't continue on a core whose registers have another size.</li>
+<li><b>Speed is hard to predict.</b> A wide core has four times the bits, but in simulation it was 1.7 times as fast with weights in L1, and 3 times as fast with weights in DRAM. The code has improved since, and the ratios have changed with it.</li>
+<li><b>Weights want a layout.</b> Fast code needs weights ordered in memory to suit the registers. Two kinds of registers seem to ask for two copies.</li>
+</ul>
+
+<h2>Groups of registers bridge the gap</h2>
+<p>RISC-V can treat 2, 4 or 8 registers as one, or use a part of one. This setting is called <b>LMUL</b>. With it, both kinds of cores can work on the same 64 numbers.</p>
+<figure data-fig="registers">
+<h3>64 weights on a narrow and a wide core</h3>
+<div class="stage"><noscript>This figure needs JavaScript.</noscript></div>
+<figcaption>Every frame is a register, and the filled part is in use.</figcaption>
+</figure>
+
+<p>Because 64 columns suit both cores, <a href="moev.html">MoeV</a> stores every weight once.</p>
+
+<h2>Memory with and without help</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Memory</th><th>Who moves the data</th><th>What it means for a program</th></tr></thead>
+<tbody>
+<tr><td><b>Cache</b></td><td>The hardware, when a core asks</td><td>Nothing to manage, but old data can push out what is needed next</td></tr>
+<tr><td><b>Scratchpad</b></td><td>The program</td><td>Full control. Nothing disappears by surprise, but every copy must be planned</td></tr>
+<tr><td><b>DMA engine</b></td><td>A small copy machine next to the cores</td><td>Fills a scratchpad while the core keeps computing</td></tr>
+</tbody></table></div>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

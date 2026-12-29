@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A guide to mixture of experts</title>
+<meta name="description" content="How transformers and mixture of experts models work, and how MoeV runs them on RISC-V cores with different vector lengths.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/figures.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero split"><div>
+<div>
+<h1>Mixture of experts, from the start</h1>
+<p>Many of today's largest language models are a mixture of experts, or MoE. They store a huge number of weights, but use only a small part of them for each word.</p>
+<p>This guide explains how that works and why it is hard on hardware. It then shows what MoeV does about it, on RISC‑V chips with different kinds of cores.</p>
+</div>
+<figure data-fig="hero" style="background:none;padding:0;margin:0">
+<div class="stage"></div>
+<div class="ctl" style="justify-content:center"><button>Pause</button></div>
+</figure>
+</div></header>
+<main id="main">
+<h2>What you see above</h2>
+<p>A word, as a list of numbers, arrives at a small network called the <b>router</b>. The router picks two of eight <b>experts</b>, which are larger networks. Only those two run. Their results are added, and the next word may go to other experts. A real model does this in dozens of layers, one after the other.</p>
+<p class="key">An MoE model is large in memory but small in work. That trade is behind everything else in this guide.</p>
+
+<h2>The guide</h2>
+<p>You need no background in machine learning for the first pages. If you know the basics, start wherever you like.</p>
+<ul class="pages">
+<li><a href="transformers.html"><b>Transformers</b><span>How language models got from reading word by word to attention, and what is inside a model today</span></a></li>
+<li><a href="moe.html"><b>Mixture of experts</b><span>How a router chooses, how the load stays balanced, and how the idea grew from 1991 to today</span></a></li>
+<li><a href="kinds.html"><b>Kinds of MoE</b><span>Different ways to route, to size experts and to place them, side by side</span></a></li>
+<li><a href="hardware.html"><b>MoE on hardware</b><span>Why these models wait for memory, and what vector length means</span></a></li>
+<li><a href="moev.html"><b>MoeV</b><span>What this project wants to achieve, its design, and what works today</span></a></li>
+<li><a href="schedules.html"><b>Schedules</b><span>Who computes what and when, with a simulator to try, and which pattern suits which platform</span></a></li>
+<li><a href="papers.html"><b>Papers and terms</b><span>The landmark papers in reading order, and a glossary</span></a></li>
+</ul>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>

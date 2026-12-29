@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Papers and terms</title>
+<meta name="description" content="Landmark papers on transformers and mixture of experts in reading order, and a glossary.">
+<link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script type="module" src="assets/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<nav class="top" aria-label="Pages"><a href="index.html">MoE guide</a></nav>
+<header class="hero"><div>
+<h1>Papers and terms</h1>
+<p>The papers behind this guide, each with one reason to read it, and the words you will meet.</p>
+</div></header>
+<main id="main">
+<h2>If you read only five</h2>
+<ol>
+<li><a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a>, for the transformer</li>
+<li><a href="https://arxiv.org/abs/1701.06538">The Sparsely-Gated Mixture-of-Experts Layer</a>, for the idea that everything after builds on</li>
+<li><a href="https://arxiv.org/abs/2101.03961">Switch Transformers</a>, the clearest introduction to MoE in transformers</li>
+<li><a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a>, for why experts became small and many</li>
+<li><a href="https://arxiv.org/abs/2409.02060">OLMoE</a>, for experiments on nearly every choice, with open code and data</li>
+</ol>
+
+<h2>Transformers</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Year</th><th>Paper</th><th>What to take from it</th></tr></thead>
+<tbody>
+<tr><td>2014</td><td><b><a href="https://arxiv.org/abs/1409.3215">Sequence to Sequence Learning with Neural Networks</a></b><br><span class='note'>Sutskever, Vinyals, Le</span></td><td>Translation with two recurrent networks and one vector between them</td></tr>
+<tr><td>2014</td><td><b><a href="https://arxiv.org/abs/1409.0473">Neural Machine Translation by Jointly Learning to Align and Translate</a></b><br><span class='note'>Bahdanau, Cho, Bengio</span></td><td>Attention, to get around that single vector</td></tr>
+<tr><td>2017</td><td><b><a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a></b><br><span class='note'>Vaswani and others</span></td><td>The transformer</td></tr>
+<tr><td>2018</td><td><b><a href="https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf">Improving Language Understanding by Generative Pre-Training</a></b><br><span class='note'>Radford and others</span></td><td>GPT: learn from plain text first, then from examples of a task</td></tr>
+<tr><td>2018</td><td><b><a href="https://arxiv.org/abs/1810.04805">BERT</a></b><br><span class='note'>Devlin and others</span></td><td>The same idea for understanding text, looking both ways</td></tr>
+<tr><td>2019</td><td><b><a href="https://arxiv.org/abs/1910.07467">Root Mean Square Layer Normalization</a></b><br><span class='note'>Zhang, Sennrich</span></td><td>The simpler normalization that most models use now</td></tr>
+<tr><td>2020</td><td><b><a href="https://arxiv.org/abs/2001.08361">Scaling Laws for Neural Language Models</a></b><br><span class='note'>Kaplan and others</span></td><td>Quality follows a predictable curve as models grow</td></tr>
+<tr><td>2020</td><td><b><a href="https://arxiv.org/abs/2002.05202">GLU Variants Improve Transformer</a></b><br><span class='note'>Shazeer</span></td><td>The gated feed-forward network that experts use today</td></tr>
+<tr><td>2020</td><td><b><a href="https://arxiv.org/abs/2005.14165">Language Models are Few-Shot Learners</a></b><br><span class='note'>Brown and others</span></td><td>GPT-3: a large enough model learns from its prompt</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2104.09864">RoFormer</a></b><br><span class='note'>Su and others</span></td><td>Positions as rotations</td></tr>
+<tr><td>2022</td><td><b><a href="https://arxiv.org/abs/2203.15556">Training Compute-Optimal Large Language Models</a></b><br><span class='note'>Hoffmann and others</span></td><td>Chinchilla: grow the data along with the model</td></tr>
+<tr><td>2023</td><td><b><a href="https://arxiv.org/abs/2302.13971">LLaMA</a></b><br><span class='note'>Touvron and others</span></td><td>The open recipe that many models follow</td></tr>
+<tr><td>2023</td><td><b><a href="https://arxiv.org/abs/2305.13245">GQA</a></b><br><span class='note'>Ainslie and others</span></td><td>Shared keys and values, for a smaller cache</td></tr>
+</tbody></table></div>
+
+<h2>Mixture of experts</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Year</th><th>Paper</th><th>What to take from it</th></tr></thead>
+<tbody>
+<tr><td>1991</td><td><b><a href="https://www.cs.toronto.edu/~hinton/absps/jjnh91.html">Adaptive Mixtures of Local Experts</a></b><br><span class='note'>Jacobs, Jordan, Nowlan, Hinton</span></td><td>The origin: networks that divide the work between them</td></tr>
+<tr><td>2013</td><td><b><a href="https://arxiv.org/abs/1312.4314">Learning Factored Representations in a Deep Mixture of Experts</a></b><br><span class='note'>Eigen, Ranzato, Sutskever</span></td><td>Several layers of experts</td></tr>
+<tr><td>2017</td><td><b><a href="https://arxiv.org/abs/1701.06538">Outrageously Large Neural Networks</a></b><br><span class='note'>Shazeer and others</span></td><td>Run only a few experts, and balance them</td></tr>
+<tr><td>2020</td><td><b><a href="https://arxiv.org/abs/2006.16668">GShard</a></b><br><span class='note'>Lepikhin and others</span></td><td>MoE in a transformer, spread over thousands of chips</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2101.03961">Switch Transformers</a></b><br><span class='note'>Fedus, Zoph, Shazeer</span></td><td>One expert per token is enough</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2103.16716">BASE Layers</a></b><br><span class='note'>Lewis and others</span></td><td>Balance as an assignment puzzle</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2106.04426">Hash Layers</a></b><br><span class='note'>Roller and others</span></td><td>Routing without learning</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2106.05974">Scaling Vision with Sparse Mixture of Experts</a></b><br><span class='note'>Riquelme and others</span></td><td>MoE for images</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2108.05036">DEMix Layers</a></b><br><span class='note'>Gururangan and others</span></td><td>One expert for each domain</td></tr>
+<tr><td>2021</td><td><b><a href="https://arxiv.org/abs/2112.06905">GLaM</a></b><br><span class='note'>Du and others</span></td><td>Better than GPT-3 with a third of the training energy</td></tr>
+<tr><td>2022</td><td><b><a href="https://arxiv.org/abs/2202.01169">Unified Scaling Laws for Routed Language Models</a></b><br><span class='note'>Clark and others</span></td><td>How quality grows with the number of experts, and where that stops</td></tr>
+<tr><td>2022</td><td><b><a href="https://arxiv.org/abs/2202.08906">ST-MoE</a></b><br><span class='note'>Zoph and others</span></td><td>How to train them without trouble</td></tr>
+<tr><td>2022</td><td><b><a href="https://arxiv.org/abs/2202.09368">Expert Choice Routing</a></b><br><span class='note'>Zhou and others</span></td><td>Experts choose tokens</td></tr>
+<tr><td>2023</td><td><b><a href="https://arxiv.org/abs/2308.00951">From Sparse to Soft Mixtures of Experts</a></b><br><span class='note'>Puigcerver and others</span></td><td>Mixing instead of choosing</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2401.04088">Mixtral of Experts</a></b><br><span class='note'>Jiang and others</span></td><td>The model that made open MoE popular</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a></b><br><span class='note'>Dai and others</span></td><td>Small experts and shared experts</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2404.02258">Mixture-of-Depths</a></b><br><span class='note'>Raposo and others</span></td><td>Tokens that skip whole blocks</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2405.04434">DeepSeek-V2</a></b><br><span class='note'>DeepSeek-AI</span></td><td>A smaller KV cache together with MoE</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2408.15664">Auxiliary-Loss-Free Load Balancing</a></b><br><span class='note'>Wang and others</span></td><td>Balance with a bias</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2409.02060">OLMoE</a></b><br><span class='note'>Muennighoff and others</span></td><td>Everything open. The model that MoeV works towards</td></tr>
+<tr><td>2024</td><td><b><a href="https://arxiv.org/abs/2412.19437">DeepSeek-V3</a></b><br><span class='note'>DeepSeek-AI</span></td><td>The whole recipe at 671 billion weights</td></tr>
+<tr><td>2026</td><td><b><a href="https://arxiv.org/abs/2606.19348">DeepSeek-V4</a></b><br><span class='note'>DeepSeek-AI</span></td><td>1.6 trillion weights, 49 billion used per token</td></tr>
+</tbody></table></div>
+
+<p>For an overview, see <a href="https://arxiv.org/abs/2407.06204">A Survey on Mixture of Experts in Large Language Models</a>.</p>
+
+<h2>Running them</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Year</th><th>Paper</th><th>What to take from it</th></tr></thead>
+<tbody>
+<tr><td>2025</td><td><b><a href="https://arxiv.org/abs/2503.05066">Capacity-Aware Inference</a></b><br><span class='note'>Mitigating the straggler effect in mixture of experts</span></td><td>How uneven expert load is in practice</td></tr>
+<tr><td>2025</td><td><b><a href="https://madsys.cs.tsinghua.edu.cn/publication/ktransformers-unleashing-the-full-potential-of-cpu/gpu-hybrid-inference-for-moe-models/SOSP25-chen.pdf">KTransformers</a></b><br><span class='note'>SOSP 2025</span></td><td>Experts on the processor, attention on the GPU</td></tr>
+</tbody></table></div>
+
+<h2>Terms</h2>
+<div class="scroll " tabindex="0"><table>
+<thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><b>Active expert</b></td><td>An expert that the router chose for at least one token</td></tr>
+<tr><td><b>Attention</b></td><td>The part of a transformer that moves information between tokens</td></tr>
+<tr><td><b>Block (of weights)</b></td><td>The part of a panel that a core fetches at once</td></tr>
+<tr><td><b>Cache</b></td><td>Small, fast memory that the hardware fills by itself</td></tr>
+<tr><td><b>DMA</b></td><td>An engine that copies data while the cores compute</td></tr>
+<tr><td><b>DRAM</b></td><td>The large, slow main memory</td></tr>
+<tr><td><b>Expert</b></td><td>One of many feed-forward networks in an MoE layer</td></tr>
+<tr><td><b>Feed-forward network</b></td><td>The part of a transformer that works on each token by itself</td></tr>
+<tr><td><b>Gate, up, down</b></td><td>The three matrices of an expert</td></tr>
+<tr><td><b>Hart</b></td><td>The RISC-V word for a hardware thread. In MoeV, one core</td></tr>
+<tr><td><b>Int8</b></td><td>A whole number stored in 8 bits. Using it instead of fractions is called quantization</td></tr>
+<tr><td><b>Kernel</b></td><td>A small, tuned function that does the heavy arithmetic</td></tr>
+<tr><td><b>KV cache</b></td><td>Stored keys and values of earlier tokens</td></tr>
+<tr><td><b>LMUL</b></td><td>How many vector registers RISC-V treats as one</td></tr>
+<tr><td><b>Panel</b></td><td>64 columns of a weight matrix, stored together</td></tr>
+<tr><td><b>Prefetch</b></td><td>Ask for data before it is needed</td></tr>
+<tr><td><b>Router</b></td><td>The small matrix that scores experts for a token</td></tr>
+<tr><td><b>RVV</b></td><td>The vector extension of RISC-V</td></tr>
+<tr><td><b>Schedule</b></td><td>Which core runs which task, in what order, and when data is fetched</td></tr>
+<tr><td><b>Scratchpad</b></td><td>Small, fast memory that the program fills itself</td></tr>
+<tr><td><b>Softmax</b></td><td>Turns scores into shares that add up to 100%</td></tr>
+<tr><td><b>Token</b></td><td>A word or a piece of one</td></tr>
+<tr><td><b>Top-k</b></td><td>Take the k highest scores</td></tr>
+<tr><td><b>VLEN</b></td><td>The number of bits in a vector register</td></tr>
+</tbody></table></div>
+<nav class="next" aria-label="Next page"></nav>
+</main>
+<footer>Part of <a href="https://github.com/pkp124/moe-v">MoeV</a>, an open source project. Mistakes and questions are welcome as <a href="https://github.com/pkp124/moe-v/issues">issues</a>.</footer>
+</body>
+</html>
