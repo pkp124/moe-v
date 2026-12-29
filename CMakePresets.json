@@ -17,7 +17,7 @@
       "inherits": "base",
       "displayName": "Host, scalar only",
       "description": "Layout and scalar kernel on this machine, with sanitizers",
-      "cacheVariables": { "MOEV_SANITIZE": "address,undefined" }
+      "cacheVariables": { "MOEV_SANITIZE": "address,undefined,float-cast-overflow" }
     },
     {
       "name": "host-tsan",

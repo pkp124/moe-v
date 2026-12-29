@@ -10,6 +10,8 @@ target_compile_options(
             -Wshadow
             -Wconversion
             -Wstrict-prototypes
+            # Merging a multiply and an add changes results, and only some targets do it.
+            -ffp-contract=off
             $<$<BOOL:${MOEV_WARNINGS_AS_ERRORS}>:-Werror>)
 
 if(MOEV_SANITIZE)

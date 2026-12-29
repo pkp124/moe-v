@@ -69,7 +69,17 @@ sequenceDiagram
 - **Generating one token** is limited by memory bandwidth, so fetching ahead matters most.
 - Both use the same tasks: one panel of weights, applied to all tokens of that expert. Every weight is read from DRAM once.
 
-Tasks write separate columns, and expert results are added in expert order, so floating-point results don't depend on which core finished first. See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
+Tasks write separate columns, and expert results are added in expert order, so floating-point results don't depend on which core finished first.
+
+Before the tasks, the cores divide the tokens to choose experts and quantize the inputs. Afterwards they divide the tokens again to add the expert results. The core that finishes an expert's last gate or up task multiplies the two and quantizes the result for the down tasks.
+
+**The same bits everywhere.** The layer gives the same bits for every schedule, VLEN and target:
+
+- The matrices are int8, with one scale for each output, and their sums are exact.
+- The rest uses only `+ - * /` in single precision, in a fixed order. `exp` is MoeV's own, because C libraries differ.
+- Compilers may not merge a multiply and an add on their own (`-ffp-contract=off`).
+
+Against double precision with weights that were not quantized, the error on small random layers is 1% to 2%. The float parts are still scalar code, and slow ([issue 21](https://github.com/pkp124/moe-v/issues/21)). See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
 
 ## Weight layout
 

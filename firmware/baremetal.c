@@ -137,6 +137,11 @@ void *memcpy(void *restrict dst, const void *restrict src, size_t size)
 {
     volatile uint8_t *d = dst;
     const uint8_t *s = src;
+    if ((uintptr_t) d % 8 == 0 && (uintptr_t) s % 8 == 0) {
+        for (; size >= 8; size -= 8, d += 8, s += 8) {
+            *(volatile uint64_t *) (volatile void *) d = *(const uint64_t *) (const void *) s;
+        }
+    }
     while (size--) {
         *d++ = *s++;
     }

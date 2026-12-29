@@ -4,9 +4,9 @@ MoeV runs mixture-of-experts models on RISC-V systems whose cores have
 different vector lengths (VLEN). One copy of the weights serves every core, and
 each VLEN has its own kernel.
 
-**Status:** the int8 kernels, the shared weight layout and the runtime that shares
-tasks between cores work on QEMU and gem5. A full MoE layer comes next. The design
-and its reasons are in [docs/design.md](docs/design.md).
+**Status:** a full MoE layer runs on QEMU and gem5, with its tasks shared between
+cores, and gives the same bits everywhere. A small synthetic model comes next. The
+design and its reasons are in [docs/design.md](docs/design.md).
 
 ```mermaid
 flowchart LR
@@ -103,6 +103,25 @@ To schedule differently, fill in your own `moev_schedule`: the order of tasks, h
 many to fetch ahead, which cores may run which expert, or a `next_task` function of
 your own. [firmware/schedule_check.c](firmware/schedule_check.c) shows both. See
 [ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change.
+
+## Run a layer
+
+`MoeV::moe` computes a whole mixture-of-experts layer. Every core makes the same call:
+
+```c
+moev_moe_pass pass = {
+    .layer = &layer, .x = x, .y = y, .tokens = tokens,
+    .schedule = &moev_default_schedule,
+    .workers = workers, .num_workers = num_workers,
+    .barrier = wait_for_all_cores,
+    .workspace = workspace, /* moev_moe_workspace_bytes() bytes */
+};
+
+moev_status status = moev_moe_forward(&pass, core); /* on every core */
+```
+
+The result has the same bits for every schedule, number of cores, vector length and
+target, x86 included. The tests check this with one checksum for each case.
 
 ## Layout
 
