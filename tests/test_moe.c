@@ -1,6 +1,7 @@
 /* Runs whole layers with threads in place of harts. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "moe_fixture.h"
+#include "plain_moe.h"
 #include "test_support.h"
 
 #include <math.h>
@@ -89,8 +90,8 @@ static void test_same_bits(const fixture_case *c)
     static float y[MAX_VALUES];
     size_t values = c->tokens * FIXTURE_WIDTH;
     const moev_moe *layer = fixture_layer(c);
-    fixture_reference(c, expected);
-    uint32_t checksum = fixture_checksum(expected, values);
+    plain_moe(layer, fixture_x, c->tokens, expected);
+    uint32_t checksum = plain_checksum(expected, values * sizeof expected[0]);
     CHECK(checksum == c->checksum, "%s: the checksum is 0x%08x on this target", c->name, checksum);
 
     for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {

@@ -133,6 +133,8 @@ flowchart LR
 | 3 | The shared list beats an equal split and stays within 15% of the ideal time, with 128 tokens and weights fetched one block ahead |
 | 4 | Next-token choices match a reference run of the same quantized model |
 
+Steps 1 and 2 pass. The synthetic model in `tests/synthetic_model.c` processes a prompt of 12 tokens and then generates 5, one at a time. It gives the same bits on six gem5 systems, from one core to two of each VLEN, and on x86 and QEMU.
+
 ## Known limits
 
 - gem5 cycle counts compare options. They don't predict a real chip.

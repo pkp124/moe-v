@@ -10,9 +10,13 @@ moev_add_test(float_math)
 target_include_directories(test_float_math PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_float_math PRIVATE m)
 moev_add_test(moe)
-target_sources(test_moe PRIVATE moe_fixture.c)
+target_sources(test_moe PRIVATE moe_fixture.c plain_moe.c)
 target_include_directories(test_moe PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_moe PRIVATE MoeV::moe Threads::Threads m)
+moev_add_test(model)
+target_sources(test_model PRIVATE synthetic_model.c plain_moe.c)
+target_include_directories(test_model PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_model PRIVATE MoeV::moe Threads::Threads)
 
 # One file of packed weights, read at every vector length. The results must be
 # the same bytes. Only meaningful where the vector length can be chosen.

@@ -1,0 +1,16 @@
+# Two VLEN 256 cores and two VLEN 1024 cores. Each pair shares an L2. Latencies are in cycles.
+schema: 2
+name: moev_2n2w
+
+cores:
+  narrow: { id: 0, count: 2, isa: rv64gcv, vlen: 256 }
+  wide:   { id: 1, count: 2, isa: rv64gcv, vlen: 1024 }
+
+memory:
+  l1:   { kind: cache, per: core,   size: 32kB, latency: 2, next: l2 }
+  l2:   { kind: cache, per: class,  size: { narrow: 256kB, wide: 512kB }, latency: 10, next: l3 }
+  l3:   { kind: cache, per: system, size: 2MB, latency: 30, next: dram }
+  dram: { id: 0, kind: dram, type: LPDDR5_6400, channels: 2, base: 0x80000000, size: 1GB }
+
+simulation:
+  gem5: { cpu: MinorCPU, clock: 1GHz }

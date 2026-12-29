@@ -4,6 +4,7 @@
 #include "moe_fixture.h"
 #include "moev/moe.h"
 #include "moev_platform.h"
+#include "plain_moe.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -46,7 +47,7 @@ static bool prepare(const fixture_case *c, const moev_schedule *schedule)
 
 static int compare(const fixture_case *c, moev_status status)
 {
-    uint32_t checksum = fixture_checksum(y, c->tokens * FIXTURE_WIDTH);
+    uint32_t checksum = plain_checksum(y, c->tokens * FIXTURE_WIDTH * sizeof y[0]);
     print_text(c->name);
     print_text(": status ");
     print_number((uint64_t) status);

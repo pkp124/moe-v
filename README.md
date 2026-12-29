@@ -4,8 +4,9 @@ MoeV runs mixture-of-experts models on RISC-V systems whose cores have
 different vector lengths (VLEN). One copy of the weights serves every core, and
 each VLEN has its own kernel.
 
-**Status:** a full MoE layer runs on QEMU and gem5, with its tasks shared between
-cores, and gives the same bits everywhere. A small synthetic model comes next. The
+**Status:** a small model of two MoE layers runs on QEMU and gem5. It gives the same
+bits on one core, on cores with one VLEN and on cores with both. Its weights are
+random, and it has no attention. Comparing schedules on more cores comes next. The
 design and its reasons are in [docs/design.md](docs/design.md).
 
 ```mermaid
@@ -32,7 +33,7 @@ cmake --workflow --preset qemu
 | --- | --- |
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
-| `host` | Layout, scalar kernel, runtime and layer on your machine, with the address and undefined behaviour sanitizers |
+| `host` | Layout, scalar kernel, runtime, layer and synthetic model on your machine, with the address and undefined behaviour sanitizers |
 | `host-tsan` | The same with the thread sanitizer, which finds data races |
 | `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 
@@ -54,7 +55,8 @@ ctest --preset gem5 --verbose
 ```
 
 Each file in `systems/` describes one system: its core classes and its memory
-levels. The gem5 system, the C tables in `moev_platform.h` and the memory map all
+levels. In their names, `n` is a VLEN 256 core and `w` a VLEN 1024 core, so `2n2w` has
+two of each. The gem5 system, the C tables in `moev_platform.h` and the memory map all
 come from that file, using the generator in
 [riscv](https://github.com/pkp124/riscv/tree/main/platforms/gem5). To change that
 repository at the same time, point `FETCHCONTENT_SOURCE_DIR_RISCV` at your copy.
@@ -129,7 +131,7 @@ target, x86 included. If a value overflows, the status says so. The tests check 
 | --- | --- |
 | `include/moev/` | Public headers |
 | `src/kernels/` | One file per kernel variant, sharing `panel_i8_block.inc` |
-| `systems/` | System descriptions |
-| `firmware/` | Start-up code and the firmware that checks the kernels, the runtime and the layer, and times the kernels |
+| `systems/` | System descriptions, from one core to two of each VLEN |
+| `firmware/` | Start-up code and the firmware that checks the kernels, the runtime, the layer and the model, and times the kernels |
 | `cmake/` | Toolchain files and the functions that register tests |
-| `tests/` | Test programs for Linux, run by CTest |
+| `tests/` | Test programs for Linux, run by CTest, and the synthetic model |
