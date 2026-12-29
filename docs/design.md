@@ -104,6 +104,8 @@ flowchart TB
 
 The runtime reads the levels from the generated header and sizes tasks to fit. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
+A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
+
 ## Prototype steps
 
 ```mermaid

@@ -29,7 +29,7 @@ simulation:
   gem5: { cpu: MinorCPU, clock: 1GHz }
 ```
 
-Latencies are in cycles. Hardware and simulator settings stay in separate sections.
+Latencies are in cycles. Hardware and simulator settings stay in separate sections. [ADR 0011](0011-dma.md) adds addresses and DMA engines, and [ADR 0012](0012-ids.md) adds ids.
 
 ### Generated header
 
