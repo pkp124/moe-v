@@ -35,14 +35,24 @@ static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size
         MOEV_VW row0 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + k * MOEV_PANEL_COLS, vl);
         MOEV_VW row1 = MOEV_OP(__riscv_vle8_v_i8, MOEV_W)(panel + (k + 1) * MOEV_PANEL_COLS, vl);
 
-#define MOEV_ADD_PAIR(t)                                                                           \
-    {                                                                                              \
-        const int8_t *in = x + (t) * x_stride + k;                                                 \
-        MOEV_VA pair = MOEV_OP(__riscv_vwmul_vx_i16, MOEV_A)(row0, in[0], vl);                     \
-        pair = MOEV_OP(__riscv_vwmacc_vx_i16, MOEV_A)(pair, in[1], row1, vl);                      \
-        sum##t = MOEV_OP(__riscv_vwadd_wv_i32, MOEV_S)(sum##t, pair, vl);                          \
-    }
+#define MOEV_MUL_FIRST(t)                                                                          \
+    MOEV_VA pair##t = MOEV_OP(__riscv_vwmul_vx_i16, MOEV_A)(row0, x[(t) * x_stride + k], vl);
+#define MOEV_MUL_SECOND(t)                                                                         \
+    pair##t = MOEV_OP(__riscv_vwmacc_vx_i16, MOEV_A)(pair##t, x[(t) * x_stride + k + 1], row1, vl);
+#define MOEV_ADD_PAIR(t) sum##t = MOEV_OP(__riscv_vwadd_wv_i32, MOEV_S)(sum##t, pair##t, vl);
+#if MOEV_TOKENS >= 4
+        /* One step for all tokens at a time, so that an in-order core does not
+         * wait for each result, and the element width changes only twice. */
+        MOEV_EACH_TOKEN(MOEV_MUL_FIRST)
+        MOEV_EACH_TOKEN(MOEV_MUL_SECOND)
         MOEV_EACH_TOKEN(MOEV_ADD_PAIR)
+#else
+        /* Token by token. Small blocks go with large LMULs, where one operation
+         * already keeps the core busy and registers for more pairs are short. */
+#define MOEV_WHOLE_TOKEN(t) MOEV_MUL_FIRST(t) MOEV_MUL_SECOND(t) MOEV_ADD_PAIR(t)
+        MOEV_EACH_TOKEN(MOEV_WHOLE_TOKEN)
+#undef MOEV_WHOLE_TOKEN
+#endif
     }
 
     if (k < depth) {
@@ -69,6 +79,8 @@ static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size
 #undef MOEV_EACH_8
 #undef MOEV_EACH_TOKEN
 #undef MOEV_INIT
+#undef MOEV_MUL_FIRST
+#undef MOEV_MUL_SECOND
 #undef MOEV_ADD_PAIR
 #undef MOEV_ADD_LAST
 #undef MOEV_STORE

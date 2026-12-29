@@ -1,0 +1,128 @@
+#include "baremetal.h"
+
+#include "moev/kernel.h"
+#include "moev_platform.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/* Called from boot.S. */
+void hart_start(uint32_t hart);
+void hart_trap(uint64_t cause, uint64_t address, uint64_t value);
+
+/* The compiler may emit calls to these. */
+void *memset(void *dst, int value, size_t size);
+void *memcpy(void *restrict dst, const void *restrict src, size_t size);
+
+static _Atomic uint32_t harts_done;
+static _Atomic uint32_t harts_failed;
+static _Atomic uint32_t barrier_arrived;
+static _Atomic uint32_t barrier_round;
+
+static void put_char(char c)
+{
+    volatile uint8_t *uart = (volatile uint8_t *) 0x10000000;
+    while (!(uart[5] & 0x20)) { /* until the transmit buffer is empty */
+    }
+    uart[0] = (uint8_t) c;
+}
+
+void print_text(const char *text)
+{
+    while (*text) {
+        put_char(*text++);
+    }
+}
+
+void print_number(uint64_t value)
+{
+    char digits[21];
+    char *p = digits + sizeof digits - 1;
+    *p = '\0';
+    do {
+        *--p = (char) ('0' + value % 10);
+        value /= 10;
+    } while (value);
+    print_text(p);
+}
+
+/* gem5's m5_fail instruction: a0 is a delay, a1 the exit code. */
+static _Noreturn void stop_simulation(bool passed)
+{
+    register uint64_t delay __asm__("a0") = 0;
+    register uint64_t code __asm__("a1") = passed ? 0 : 1;
+
+    print_text(passed ? "firmware: PASS\n" : "firmware: FAIL\n");
+    __asm__ volatile("fence\n\t.word 0x0000007b | (0x22 << 25)" ::"r"(delay), "r"(code));
+    for (;;) {
+    }
+}
+
+void hart_trap(uint64_t cause, uint64_t address, uint64_t value)
+{
+    print_text("\ntrap: cause ");
+    print_number(cause);
+    print_text(", address ");
+    print_number(address);
+    print_text(", value ");
+    print_number(value);
+    print_text("\n");
+    stop_simulation(false);
+}
+
+void hart_barrier(void)
+{
+    uint32_t round = barrier_round;
+    if (++barrier_arrived == MOEV_NUM_HARTS) {
+        barrier_arrived = 0;
+        barrier_round++;
+    } else {
+        while (barrier_round == round) {
+        }
+    }
+}
+
+void hart_start(uint32_t hart)
+{
+    unsigned vlen = moev_hart_vlen();
+    unsigned expected = moev_classes[moev_cores[hart].processor].vlen_bits;
+    if (vlen != expected) {
+        print_text("hart ");
+        print_number(hart);
+        print_text(" has VLEN ");
+        print_number(vlen);
+        print_text(", but the system description says ");
+        print_number(expected);
+        print_text("\n");
+        stop_simulation(false);
+    }
+
+    if (hart_main(hart) != 0) {
+        harts_failed++;
+    }
+    harts_done++;
+    if (hart == 0) {
+        while (harts_done != MOEV_NUM_HARTS) {
+        }
+        stop_simulation(harts_failed == 0);
+    }
+}
+
+void *memset(void *dst, int value, size_t size)
+{
+    volatile uint8_t *d = dst;
+    while (size--) {
+        *d++ = (uint8_t) value;
+    }
+    return dst;
+}
+
+void *memcpy(void *restrict dst, const void *restrict src, size_t size)
+{
+    volatile uint8_t *d = dst;
+    const uint8_t *s = src;
+    while (size--) {
+        *d++ = *s++;
+    }
+    return dst;
+}

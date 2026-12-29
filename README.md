@@ -4,7 +4,7 @@ MoeV runs mixture-of-experts models on RISC-V systems whose cores have
 different vector lengths (VLEN). One copy of the weights serves every core, and
 each VLEN has its own kernel.
 
-**Status:** the int8 kernels and the shared weight layout work on QEMU. The
+**Status:** the int8 kernels and the shared weight layout work on QEMU and gem5. The
 runtime that shares work between cores comes next. The design and its reasons are
 in [docs/design.md](docs/design.md).
 
@@ -33,12 +33,30 @@ cmake --workflow --preset qemu
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
 | `host` | Layout and scalar kernel on your machine, with sanitizers |
+| `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 
 After the first run, `ctest --preset qemu -L vlen1024` runs one vector length,
 and `ctest --preset qemu -R panel_i8` runs one test at all of them. Set
 `MOEV_TEST_VLENS` to test other lengths.
 
 QEMU shows that results are correct. It says nothing about speed.
+
+### Timing on gem5
+
+The `gem5` preset also needs `lld`, Python 3 and a `gem5.opt` built for RISC-V,
+version 26.0 or later. Building gem5 takes about an hour.
+
+```sh
+cmake --preset gem5 -DMOEV_GEM5=/path/to/gem5.opt
+cmake --build --preset gem5
+ctest --preset gem5 --verbose
+```
+
+Each file in `systems/` describes one system: its core classes and its memory
+levels. The gem5 system, the C tables in `moev_platform.h` and the memory map all
+come from that file, using the generator in
+[riscv](https://github.com/pkp124/riscv/tree/main/platforms/gem5). To change that
+repository at the same time, point `FETCHCONTENT_SOURCE_DIR_RISCV` at your copy.
 
 ## Use the kernels
 
@@ -62,5 +80,7 @@ Weights must lie in -127 to 127. Inputs may use all of int8.
 | --- | --- |
 | `include/moev/` | Public headers |
 | `src/kernels/` | One file per kernel variant, sharing `panel_i8_block.inc` |
-| `cmake/` | Toolchain file and the function that registers tests |
-| `tests/` | Test programs, run by CTest |
+| `systems/` | System descriptions |
+| `firmware/` | Start-up code and the firmware that checks and times the kernels |
+| `cmake/` | Toolchain files and the functions that register tests |
+| `tests/` | Test programs for Linux, run by CTest |
