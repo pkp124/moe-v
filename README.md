@@ -9,6 +9,9 @@ bits on one core, on cores with one VLEN and on cores with both. Its weights are
 random, and it has no attention. Comparing schedules on more cores comes next. The
 design and its reasons are in [docs/design.md](docs/design.md).
 
+New to mixture of experts? Start with the [guide](https://pkp124.github.io/moe-v/),
+which explains transformers, MoE and this project with diagrams and animations.
+
 ```mermaid
 flowchart LR
     w["Weights"] -- moev_panels_i8_pack --> p[("One copy,<br/>64-wide panels")]
@@ -137,5 +140,6 @@ target, x86 included. If a value overflows, the status says so. The tests check 
 | `systems/` | System descriptions, from one core to two of each VLEN |
 | `firmware/` | Start-up code and the firmware that checks the kernels, the runtime, the layer and the model, and times the kernels |
 | `cmake/` | Toolchain files and the functions that register tests |
-| `tools/` | The script that builds gem5 |
+| `tools/` | The scripts that build gem5 and check the links of the guide |
 | `tests/` | Test programs for Linux, run by CTest, and the synthetic model |
+| `site/` | The guide on GitHub Pages: plain HTML, CSS and JavaScript, without a build step. To see it, run `python3 -m http.server -d site` |
