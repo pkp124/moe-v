@@ -236,3 +236,7 @@ if __name__ == '__main__':
     print('\n5. Weight block size, shared list, DMA one ahead'); print('block', *N, sep='\t')
     for f in (.25, .5, 1, 2, 4):
         print(f'{128 * f:.0f} kB', *['%.2f' % study(n, (f'panels{f}', 'shared_mixed', 'dma', 1), K, trials=4)[0] for n in N], sep='\t')
+    BW /= 4
+    print('\n6. Tiling with a quarter of the DRAM bandwidth'); print('tiling', *N, sep='\t')
+    for t in ('tokens+blocks', 'panels'):
+        print(t, *['%.2f' % study(n, (t, 'shared_mixed', 'dma', 1), K)[0] for n in N], sep='\t')

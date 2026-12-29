@@ -1,6 +1,6 @@
 # 0014. Tile experts by weight block, and fetch one block ahead
 
-**Status:** Proposed, 2026-12-29
+**Status:** Proposed, 2026-12-29. Changes one consequence of [ADR 0009](0009-memory-levels.md): only the block size follows the size of L2, not the task size.
 
 ## Context
 
@@ -66,12 +66,12 @@ flowchart LR
 | L1 | The tokens being multiplied and their sums | Caches |
 | Vector registers | Running sums | Kernel |
 
-**Only the runtime moves data, through one function**, `fetch(block)`. What it does depends on the system file:
+**Only the runtime moves data, through one function**, `fetch(block)`. What it does depends on the core's memory in the system file:
 
-| The system has | `fetch` does |
+| The core has | `fetch` does |
 | --- | --- |
 | Scratchpad and DMA | Starts a DMA copy into the free half |
-| Caches only | Prefetches the block into L2 with `prefetch.r`. This is useful even with a hardware prefetcher, which can't know which task comes next |
+| Caches only | Prefetches the block with `prefetch.r`, from the Zicbop extension. This is useful even with a hardware prefetcher, which can't know which task comes next |
 
 ```mermaid
 sequenceDiagram
@@ -89,7 +89,7 @@ sequenceDiagram
 
 **Why:**
 
-1. **Weight blocks read every weight once.** Slices of tokens that are also cut by weight block are as fast in the model, but read up to 4.5 times as much from DRAM. That leaves less bandwidth for everything else, and it costs time as soon as DRAM is slower than assumed.
+1. **Weight blocks read every weight once.** Slices of tokens that are also cut by weight block are as fast in the model, but read up to 4.5 times as much from DRAM. That is wasted traffic and energy. With a quarter of the assumed DRAM bandwidth it also costs time: 1.31 against 1.10 at 128 tokens.
 2. **One block ahead is enough.** It recovers most of the time that cores wait for DRAM. A second block ahead needs more memory and gains nothing measurable.
 3. **Weights are read-only.** With a DMA that isn't coherent ([ADR 0011](0011-dma.md)), they need one cache clean after loading. Copying results by DMA would need cache work every time.
 
@@ -97,7 +97,7 @@ sequenceDiagram
 
 - Each task writes its own columns, so no two tasks write the same result.
 - Down tasks need all the gate and up results of their expert, so an expert has two stages.
-- Cutting a panel in depth needs a kernel that adds to existing sums, and an even cut depth. The first two-core system doesn't need it.
+- Cutting a panel in depth needs a kernel that adds to existing sums, and an even cut depth. The first two-core system doesn't need it, but there two blocks fill the narrow core's whole L2. If inputs then push weights out, smaller blocks are needed after all.
 - With 16 cores and one token, a DMA with 2 channels raises the time from 1.03 to 1.15. Four channels are enough.
 - If one expert's tokens make its tasks too long, they can be sliced by tokens too, at the cost of reading its weights again.
 - Without a prefetcher or DMA, one token takes almost 6 times as long as it could. A prefetcher in the simulated system, or `prefetch.r`, should come before any scheduling study.

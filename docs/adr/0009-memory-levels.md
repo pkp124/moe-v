@@ -23,7 +23,7 @@ Start with L1, L2, an optional shared L3 and DRAM. Let the system file describe 
 ## Consequences
 
 - The fastest on-chip memory is unused at first.
-- Task size follows L2 size, read from the generated header.
+- The size of weight blocks follows L2 size, read from the generated header ([ADR 0014](0014-tiling-and-transfers.md)).
 - Core speed must be measured at each memory level, not once per core.
 
 ## Evidence

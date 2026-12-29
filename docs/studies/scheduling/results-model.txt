@@ -52,3 +52,8 @@ block	1	8	32	128	512
 128 kB	1.03	1.02	1.12	1.01	1.01
 256 kB	1.05	1.02	1.14	1.02	1.01
 512 kB	1.10	1.04	1.16	1.04	1.03
+
+6. Tiling with a quarter of the DRAM bandwidth
+tiling	1	8	32	128	512
+tokens+blocks	1.01	1.00	1.04	1.31	1.02
+panels	1.01	1.00	1.00	1.10	1.01
