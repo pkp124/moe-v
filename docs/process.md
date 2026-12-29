@@ -20,7 +20,7 @@ An open issue has one `step:` label, which names the step to do next. Write each
 | `step: design` | Comment with the detailed solution: interfaces, data layout, edge cases, and the test for each "done when" item. | No choice is left open. |
 | `step: implement` | Write the code and tests. Open a pull request with `Closes #N`, or `Part of #N` if more will follow. Note any departure from the design in the issue. | CI passes. |
 | `step: review` | Get an independent review, as described below. | The review finds nothing that must change. |
-| `step: merge` | Prepare the merge and ask Phani, as described below. | The issue is closed and cleaned up. |
+| `step: merge` | Prepare the merge and ask Phani, as described below. | The steps after the merge are done. |
 
 Split an issue that needs more than one or two pull requests.
 
@@ -28,7 +28,7 @@ Split an issue that needs more than one or two pull requests.
 
 1. Finish leftovers first:
    - A closed issue that still has `step: merge` needs its cleanup.
-   - A `needs phani` issue that Phani has answered, or whose pull request has merged, can continue. Remove the label.
+   - A `needs phani` issue that Phani has answered, or whose pull request has merged, can continue. Remove the label and carry on with it, even if it says `in progress`.
 2. Go to the lowest-numbered milestone with open issues. Take its lowest-numbered issue that is not `blocked`, `in progress` or `needs phani`. If there is none, tell Phani what the milestone is waiting for. When a milestone has no open issues left, tell Phani and ask before starting the next one.
 3. Add `in progress` and comment that you are starting. If someone else's claim came first, pick another issue.
 4. Read the whole issue, then carry on from its `step:` label.
