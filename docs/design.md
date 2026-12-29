@@ -30,13 +30,13 @@ The runtime and kernels know nothing about gem5. They see only the generated hea
 | Worker | One thread pinned to one core | Never changes core |
 | Panel tensor | Weights stored in panels of 64 columns | The layout never names a VLEN |
 | Kernel | One name, with a variant per core class | Same inputs give the same output bits |
-| Task | A block of one expert's weights, applied to all its tokens | No vector register survives past its end |
+| Task | One panel of an expert's weights, applied to all its tokens | No vector register survives past its end |
 
 ## Running one MoE layer
 
 ```mermaid
 flowchart TB
-    r["1. Route<br/>choose the active experts for each token"] --> g["2. Cut each active expert<br/>into weight blocks: one task per block"]
+    r["1. Route<br/>choose the active experts for each token"] --> g["2. Cut each active expert<br/>into weight panels: one task per panel"]
     g --> q[["3. Shared list<br/>gate and up tasks, then down tasks"]]
     q --> n["Narrow workers<br/>VLEN 256"]
     q --> w["Wide workers<br/>VLEN 1024"]
@@ -63,7 +63,7 @@ sequenceDiagram
 
 - **Prompt processing** is limited by compute, so an even spread of work matters most.
 - **Generating one token** is limited by memory bandwidth, so fetching ahead matters most.
-- Both use the same tasks: one block of weights, applied to all tokens of that expert. Every weight is read from DRAM once.
+- Both use the same tasks: one panel of weights, applied to all tokens of that expert. Every weight is read from DRAM once.
 
 Tasks write separate columns, and expert results are added in expert order, so floating-point results don't depend on which core finished first. See [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
 
@@ -98,7 +98,7 @@ flowchart TB
     tcm --- dram
 ```
 
-The runtime reads the levels from the generated header, sizes blocks to fit half of a core's L2 or scratchpad, and fetches one block ahead. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime reads the levels from the generated header, cuts each task into blocks that fit half of the core's scratchpad or its share of L2, and fetches one block ahead. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 
@@ -115,7 +115,7 @@ flowchart LR
 | --- | --- |
 | 1 | Kernel output matches scalar code exactly on QEMU and gem5, including odd sizes |
 | 2 | The synthetic model gives the same bits with one core, one class and both classes |
-| 3 | The shared list beats an equal split and stays within 15% of the ideal time |
+| 3 | The shared list beats an equal split and stays within 15% of the ideal time, with 128 tokens and weights fetched one block ahead |
 | 4 | Next-token choices match a reference run of the same quantized model |
 
 ## Known limits

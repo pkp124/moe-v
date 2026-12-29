@@ -24,19 +24,23 @@ Time for one OLMoE layer on 8 narrow and 8 wide cores, where 1.00 is the best po
 
 | Option | 1 token | 32 tokens | 128 tokens | 128 tokens, wide cores 3.8x as fast |
 | --- | --- | --- | --- | --- |
-| Equal split | 1.03 | 1.75 | 1.80 | 2.60 |
-| Planned split, speeds known exactly | 1.02 | 1.21 | 1.03 | 1.04 |
-| Planned split, speeds wrong by 30% | 1.02 | 1.51 | 1.54 | 1.64 |
-| Shared list, largest first | 1.03 | 1.20 | 1.03 | 1.04 |
-| **Shared list, mixed order** | 1.03 | 1.11 | 1.04 | 1.05 |
-| Work stealing | 1.03 | 1.17 | 1.04 | 1.06 |
-| A list per processor | 1.03 | 1.16 | 1.03 | 1.04 |
+| Equal split | 1.03 | 1.75 | 1.68 | 2.40 |
+| Planned split, speeds known exactly | 1.02 | 1.21 | 1.01 | 1.01 |
+| Planned split, speeds 10% off | 1.02 | 1.22 | 1.15 | 1.17 |
+| Planned split, speeds 30% off | 1.02 | 1.55 | 1.48 | 1.58 |
+| Shared list, largest first | 1.03 | 1.21 | 1.01 | 1.01 |
+| **Shared list, mixed order** | 1.03 | 1.12 | 1.01 | 1.02 |
+| Work stealing, largest first | 1.03 | 1.18 | 1.01 | 1.02 |
+| Work stealing, mixed order | 1.03 | 1.13 | 1.01 | 1.02 |
+| A list per processor, mixed order | 1.03 | 1.10 | 1.01 | 1.01 |
 
-Work stealing and the list per processor also start with the largest tasks. Mixed order would probably help them too, so it is not a reason to prefer the shared list.
+"Off" means that narrow cores are believed to be that much faster than they are, and wide cores that much slower.
+
+**The shared list, work stealing and a list per processor are equally fast.** The choice between them rests on cost and simplicity.
 
 Cycles to get one task, measured on gem5 without the timer's own 14 cycles:
 
-| Method | 2 cores | 16 cores, a claim every 1,350 cycles or more | 16 cores, all at once |
+| Method | 2 cores, with work between claims | 16 cores, a claim every 1,350 cycles or more | 16 cores, all at once |
 | --- | --- | --- | --- |
 | **Shared counter** | 39 | 19 | 80 |
 | Shared queue with a lock | 47 | 706 | 2,875 |
@@ -49,7 +53,7 @@ Use one shared list with an atomic counter, not a queue with a lock.
 
 **Why:**
 
-1. **Static plans are out.** They match the best only when core speeds are known exactly, and lose about half again when they are 30% wrong.
+1. **Static plans are out.** They match the best only when core speeds are known exactly. Errors of 10% already cost about 15%, and a core's speed changes with where its data is.
 2. **Work stealing gains nothing here.** Its strengths are tasks that appear while running, cheap access to a worker's own queue, and data left in that worker's cache. Our tasks are all known up front. The shared counter costs under 100 cycles even when 16 cores compete, while a task on a 128 kB block takes over 20,000. And each block of weights is used by one task per layer, so nothing useful is left in a cache.
 3. **The shared list is the simplest to test.** It has one counter, and every run hands out tasks in the same order. A stealing queue needs memory fences that are [easy to get wrong](https://bura.brunel.ac.uk/bitstream/2438/11594/1/Fulltext.pdf).
 
@@ -72,7 +76,7 @@ flowchart LR
 ## Consequences
 
 - Scheduling matters for prompts. With a single token, DRAM is the limit and every method comes within a few percent.
-- Around 32 tokens, about 11% is still lost, because compute and DRAM are both near their limit. Mixed order is a model result and should be tested on gem5.
+- Around 32 tokens, about 12% is still lost, because compute and DRAM are both near their limit. Mixed order is a model result and should be tested on gem5.
 - **Move to a list per processor** if claims take more than 1% of the time, or if memory becomes attached to processors. **Move to work stealing** if tasks start to appear while others run.
 
 ## Evidence

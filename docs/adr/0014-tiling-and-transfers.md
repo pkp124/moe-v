@@ -12,35 +12,48 @@ Results are from the layer model, with 1.00 as the best possible time. In bracke
 
 | Option | 1 token | 32 tokens | 128 tokens | 512 tokens |
 | --- | --- | --- | --- | --- |
-| Whole experts | 2.91 | 2.62 | 2.67 | 2.71 |
-| Slices of 16 tokens, each using the whole expert | 2.91 | 1.73 | 1.40 (1.5x) | 1.19 (4.5x) |
-| **Weight blocks, each used by all of the expert's tokens** | 1.03 | 1.11 | 1.04 | 1.02 |
+| Whole experts | 2.91 | 2.67 | 2.53 | 2.51 |
+| Slices of 16 tokens, each using the whole expert | 2.91 | 1.75 | 1.30 (1.5x) | 1.10 (4.5x) |
+| Slices of 16 tokens, cut by weight block as well | 1.03 | 1.12 | 1.01 (1.5x) | 1.00 (4.5x) |
+| **Weight blocks, each used by all of the expert's tokens** | 1.03 | 1.12 | 1.01 | 1.01 |
 
-gem5 agrees. A narrow and a wide core multiplied 48 tokens by one 2 MB matrix in 12.2 million cycles with weight blocks. Slices of 8 tokens took 22.8 million, and slices of 4 took 24.3 million.
+On gem5, a narrow and a wide core multiplied 48 tokens by one 2 MB matrix in 12.2 million cycles with weight blocks. Slices of 8 tokens took 22.8 million, and slices of 4 took 24.3 million.
 
 ## Options: how to move weights
 
 | Option | 1 token | 32 tokens | 128 tokens | Needs |
 | --- | --- | --- | --- | --- |
-| Caches only | 5.72 | 5.41 | 2.40 | Nothing |
-| Hardware stride prefetcher | 1.26 | 1.40 | 1.13 | A prefetcher in the system |
-| DMA, started when the core is ready for the task | 1.26 | 1.27 | 1.08 | Scratchpad and DMA |
-| **DMA, one block ahead** | 1.03 | 1.11 | 1.04 | Scratchpad for two blocks |
-| DMA, two blocks ahead | 1.03 | 1.11 | 1.04 | Scratchpad for three blocks |
+| Caches only | 5.72 | 5.40 | 2.25 | Nothing |
+| Hardware stride prefetcher | 1.26 | 1.41 | 1.09 | A prefetcher in the system |
+| DMA, started when the core is ready for the task | 1.26 | 1.29 | 1.05 | Scratchpad and DMA |
+| **Prefetch into L2, one block ahead** | 1.03 | 1.12 | 1.01 | L2 space for two blocks |
+| **DMA, one block ahead** | 1.03 | 1.12 | 1.01 | Scratchpad for two blocks |
+| DMA, two blocks ahead | 1.03 | 1.12 | 1.01 | Scratchpad for three blocks |
+
+**Fetching ahead gives the gain, not the DMA itself.** The prefetch row assumes that software prefetch moves data as fast as gem5's stride prefetcher, which has not been tested.
 
 A full plan made in advance, as [DORY](https://arxiv.org/pdf/2008.07127) does for fixed networks, is not possible: the work depends on which experts the tokens choose. DORY does show that fetching ahead can hide the transfer time completely.
 
 ## Decision
 
-**Cut every expert by weight block.** A block is one 64-wide panel, 128 kB for OLMoE's gate and up matrices. If a block is larger than half of a core's fast memory, cut it in depth too. Fast memory is the core's scratchpad, or its share of L2.
+**Cut every expert into tasks of one weight panel each**, used by all of the expert's tokens. A panel is 64 columns wide: 128 kB in OLMoE's gate and up matrices, 64 kB in down.
+
+**A core fetches a panel in blocks that fit half of its own fast memory.** Fast memory is the core's scratchpad, or its share of L2. If the whole panel fits, it is one block. If not, the core that claimed the task cuts the panel in depth and works through the blocks in order. Block size is therefore each core's own matter, and the task stays the same for every core.
+
+| Core | Fast memory | Half | A 128 kB panel is |
+| --- | --- | --- | --- |
+| Narrow, alone on a 256 kB L2 | 256 kB | 128 kB | 1 block |
+| Narrow, one of 8 on a 256 kB L2 | 32 kB | 16 kB | 8 blocks |
+| Wide, one of 8 on a 512 kB L2 | 64 kB | 32 kB | 4 blocks |
 
 ```mermaid
 flowchart LR
     e["Expert<br/>6.3 MB"] --> g["gate, up<br/>16 panels each"]
     e --> d["down<br/>32 panels"]
-    g --> t["Task<br/>one or more panels x all tokens"]
+    g --> t["Task<br/>one panel x all tokens"]
     d --> t
-    t --> k["Kernel<br/>a few tokens at a time"]
+    t --> b["Blocks<br/>as large as this core can hold twice"]
+    b --> k["Kernel<br/>a few tokens at a time"]
 ```
 
 **Keep each kind of data at a fixed level:**
@@ -58,7 +71,7 @@ flowchart LR
 | The system has | `fetch` does |
 | --- | --- |
 | Scratchpad and DMA | Starts a DMA copy into the free half |
-| Caches only | Prefetches the block into L2 with `prefetch.r`, unless hardware already does |
+| Caches only | Prefetches the block into L2 with `prefetch.r`. This is useful even with a hardware prefetcher, which can't know which task comes next |
 
 ```mermaid
 sequenceDiagram
@@ -76,16 +89,18 @@ sequenceDiagram
 
 **Why:**
 
-1. **Weight blocks read every weight once.** Token slices read the same expert again for each slice. They also make tasks of 6.3 MB, too large to balance or to hold on chip.
-2. **One block ahead is enough.** It recovers most of the time that cores wait for DRAM. A second block ahead costs more scratchpad and gains 1% at best.
+1. **Weight blocks read every weight once.** Slices of tokens that are also cut by weight block are as fast in the model, but read up to 4.5 times as much from DRAM. That leaves less bandwidth for everything else, and it costs time as soon as DRAM is slower than assumed.
+2. **One block ahead is enough.** It recovers most of the time that cores wait for DRAM. A second block ahead needs more memory and gains nothing measurable.
 3. **Weights are read-only.** With a DMA that isn't coherent ([ADR 0011](0011-dma.md)), they need one cache clean after loading. Copying results by DMA would need cache work every time.
 
 ## Consequences
 
-- Weight blocks write separate columns, so no two tasks write the same result.
+- Each task writes its own columns, so no two tasks write the same result.
 - Down tasks need all the gate and up results of their expert, so an expert has two stages.
-- Cutting a block in depth needs a kernel that adds to existing sums, and an even cut depth. The first two-core system doesn't need it with gate, up and down panels of 128 kB or less.
-- Without a prefetcher or DMA, one token runs almost 6 times slower than it could. A prefetcher in the simulated system, or `prefetch.r`, should come before any scheduling study.
+- Cutting a panel in depth needs a kernel that adds to existing sums, and an even cut depth. The first two-core system doesn't need it.
+- With 16 cores and one token, a DMA with 2 channels raises the time from 1.03 to 1.15. Four channels are enough.
+- If one expert's tokens make its tasks too long, they can be sliced by tokens too, at the cost of reading its weights again.
+- Without a prefetcher or DMA, one token takes almost 6 times as long as it could. A prefetcher in the simulated system, or `prefetch.r`, should come before any scheduling study.
 - Blocks are not cut again for L1. That would gain up to 25% on a wide core without a prefetcher, but about 1% with one.
 
 ## Evidence

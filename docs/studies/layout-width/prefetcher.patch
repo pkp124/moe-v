@@ -1,0 +1,19 @@
+--- platforms/gem5/configs/amp_config.py	2026-12-29 02:12:25.665828295 +0000
++++ /home/user/sim/cfgpf/amp_config.py	2026-12-29 02:24:29.370270687 +0000
+@@ -111,6 +111,8 @@
+                 12,
+             )
+             entries[key] = L2XBar()
++            if depth == 1:
++                cache.prefetcher = StridePrefetcher(degree=8, latency=1)
+             cache.cpu_side = entries[key].mem_side_ports
+             cache.mem_side = entry_port(path, depth + 1, cluster, cpu)
+             setattr(system, f"{level['name']}bus{owner}", entries[key])
+@@ -135,6 +137,7 @@
+             cpu.icache.mem_side = next_port
+             cpu.dcache = make_cache(size, 4, latency, latency, latency, 16, 8)
+             cpu.dcache.cpu_side = cpu.dcache_port
++            cpu.dcache.prefetcher = StridePrefetcher(degree=8, latency=1)
+             cpu.dcache.mem_side = next_port
+ 
+ 

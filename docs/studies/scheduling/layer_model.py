@@ -1,7 +1,7 @@
 """Event model of one OLMoE MoE layer (64 experts, 8 active, 2048 -> 1024 -> 2048, int8).
 
 Compares scheduling, tiling and transfer choices. 1 cycle = 1 ns. Core speeds are the
-gem5 MinorCPU measurements in ../layout-width (P64). DRAM bandwidth is shared equally
+gem5 MinorCPU measurements in ../layout-width (64-wide panels). DRAM bandwidth is shared equally
 between active transfers. A task runs when its data has arrived and its expert's first
 stage (gate and up) is done, for tasks of the second stage (down).
 """
@@ -20,7 +20,7 @@ def macs_per_ns(kind, tokens, ratio):
         k = ratio * SPEED['n'][0] / r8
         r8, r1 = r8 * k, r1 * k
     b = (1 / r1 - 1 / r8) * 8 / 7          # 1/r = a + b/tokens
-    return 1 / (1 / r8 - b / 8 + b / tokens)
+    return 1 / (1 / r8 - b / 8 + b / min(tokens, 8))   # no faster than measured
 
 
 def route(n, alpha, rng):
@@ -43,6 +43,12 @@ def make_tasks(counts, tiling, cores, tok_block=16):
             for i in range(k):
                 ti = t // k + (i < t % k)
                 out.append((e, 0, ti, 3 * D * H * ti, 3 * D * H))
+        elif tiling == 'tokens+blocks':           # a slice of tokens and a block of weights
+            k = -(-t // tok_block)
+            for i in range(k):
+                ti = t // k + (i < t % k)
+                out += [(e, 1, ti, P * D * ti, P * D)] * (2 * H // P)
+                out += [(e, 2, ti, 2 * P * H * ti, 2 * P * H)] * (D // P // 2)
         elif tiling.startswith('panels'):         # every token, a block of weights of 128 kB x f
             f = float(tiling[6:] or 1)
             for _ in range(int(2 * H // P / f)):
@@ -55,12 +61,22 @@ def make_tasks(counts, tiling, cores, tok_block=16):
 class Sim:
     """Workers with a compute unit and, for `ahead` > 0, copies that run in the background."""
 
-    def __init__(self, kinds, tasks, policy, memory, ahead, ratio, rng, err=0.):
+    def __init__(self, kinds, tasks, policy, memory, ahead, ratio, rng, err=0., channels=99):
+        self.channels = channels
+        mixed, policy = policy.endswith('_mixed'), policy.removesuffix('_mixed')
         self.kinds, self.tasks, self.policy, self.ahead, self.ratio, self.rng = kinds, tasks, policy, ahead, ratio, rng
         self.cap = {'dma': 16., 'stride': 7.1, 'none': .44}[memory]
         self.memory = memory
         n = len(kinds)
         order = sorted(range(len(tasks)), key=lambda i: (max(tasks[i][1], 1), -tasks[i][3]))
+        if mixed:                               # alternate many-token and few-token tasks
+            out = []
+            for stage in (1, 2):
+                o = [i for i in order if max(tasks[i][1], 1) == stage]
+                half = (len(o) + 1) // 2
+                a, b = o[:half], o[:half - 1:-1]
+                out += [x for y in range(half) for x in (a[y:y + 1] + b[y:y + 1])]
+            order = out
         self.left = {}
         for t in tasks:
             if t[1] == 1:
@@ -69,15 +85,6 @@ class Sim:
         self.central = []
         if policy == 'shared':
             self.central = order[::-1]
-        elif policy == 'shared_mixed':          # alternate many-token and few-token tasks
-            for stage in (1, 2):
-                o = [i for i in order if max(tasks[i][1], 1) == stage]
-                half = (len(o) + 1) // 2
-                a, b = o[:half], o[:half - 1:-1]
-                self.central += [x for y in range(half) for x in (a[y:y + 1] + b[y:y + 1])]
-            self.central.reverse()
-        elif policy == 'shared_unsorted':
-            self.central = sorted(range(len(tasks)), key=lambda i: (max(tasks[i][1], 1), i))[::-1]
         elif policy in ('equal', 'steal', 'steal_weighted', 'plan'):
             speed = np.array([macs_per_ns(k, 16, ratio) for k in kinds])
             if policy in ('equal', 'steal'):
@@ -115,7 +122,7 @@ class Sim:
 
     def claim(self, w):
         """-> (task index or None, cost in ns)"""
-        if self.policy.startswith('shared'):
+        if self.policy == 'shared':
             return (self.central.pop(), CLAIM) if self.central else (None, 0)
         if self.policy == 'class_queues':
             k = self.kinds[w]
@@ -164,6 +171,7 @@ class Sim:
                         if x[2] <= now + 1e-9:
                             act.append(x)
                         break
+            act = sorted(act, key=lambda x: x[2])[:self.channels]   # oldest request first
             rate = min(self.cap, BW / len(act)) if act else 0
             nxt = [b[0] for b in busy if b] + [x[2] for h in hold for x in h if x[2] > now + 1e-9]
             nxt += [now + x[1] / rate for x in act]
@@ -190,14 +198,14 @@ def bound(tasks, kinds, ratio, unique_bytes):
     return max(full / sum(macs_per_ns(k, max(tok, 1), ratio) for k in kinds), unique_bytes / BW)
 
 
-def study(n_tok, cfg, kinds, ratio=None, alpha=.75, trials=6, err=0.):
+def study(n_tok, cfg, kinds, ratio=None, alpha=.75, trials=6, err=0., channels=99):
     r, by = [], []
     for s in range(trials):
         rng = np.random.default_rng(s)
         c = route(n_tok, alpha, rng)
         ref = make_tasks(c, 'panels', len(kinds))
         t = make_tasks(c, cfg[0], len(kinds))
-        r.append(Sim(kinds, t, cfg[1], cfg[2], cfg[3], ratio, rng, err).run() / bound(ref, kinds, ratio, sum(x[4] for x in ref)))
+        r.append(Sim(kinds, t, cfg[1], cfg[2], cfg[3], ratio, rng, err, channels).run() / bound(ref, kinds, ratio, sum(x[4] for x in ref)))
         by.append(sum(x[4] for x in t) / sum(x[4] for x in ref))
     return np.mean(r), np.mean(by)
 
@@ -211,13 +219,15 @@ if __name__ == '__main__':
     print('busiest expert / mean, 128 tokens:', round(np.mean([x.max() / x.mean() for x in m]), 1))
     print(f'claim {CLAIM} ns, steal attempt {STEAL} ns; time / best possible (weight bytes read / minimum)')
     print('\n1. Tiling, shared list, DMA one ahead'); print('tiling', *N, sep='\t')
-    for t in ('expert', 'tokens', 'panels'):
+    for t in ('expert', 'tokens', 'tokens+blocks', 'panels'):
         print(t, *['%.2f (%.1fx)' % study(n, (t, 'shared_mixed', 'dma', 1), K) for n in N], sep='\t')
     print('\n2. Transfers, panels, shared list'); print('memory', *N, sep='\t')
-    for name, mem, a in (('caches only', 'none', 0), ('stride prefetch', 'stride', 0), ('dma ahead 0', 'dma', 0), ('dma ahead 1', 'dma', 1), ('dma ahead 2', 'dma', 2), ('dma ahead 3', 'dma', 3)):
-        print(name, *['%.2f' % study(n, ('panels', 'shared_mixed', mem, a), K)[0] for n in N], sep='\t')
+    for name, mem, a, ch in (('caches only', 'none', 0, 99), ('stride prefetch', 'stride', 0, 99), ('same speed, 1 ahead', 'stride', 1, 99),
+                             ('dma ahead 0', 'dma', 0, 99), ('dma ahead 1', 'dma', 1, 99), ('dma ahead 2', 'dma', 2, 99),
+                             ('dma ahead 1, 4 channels', 'dma', 1, 4), ('dma ahead 1, 2 channels', 'dma', 1, 2)):
+        print(name, *['%.2f' % study(n, ('panels', 'shared_mixed', mem, a), K, channels=ch)[0] for n in N], sep='\t')
     print('\n3. Scheduling, panels, DMA one ahead'); print('policy', *N, sep='\t')
-    P3 = (('equal', 0), ('plan', 0), ('plan', .3), ('shared_unsorted', 0), ('shared', 0), ('shared_mixed', 0), ('steal', 0), ('steal_weighted', 0), ('class_queues', 0))
+    P3 = (('equal', 0), ('plan', 0), ('plan', .1), ('plan', .3), ('shared', 0), ('shared_mixed', 0), ('steal', 0), ('steal_mixed', 0), ('class_queues', 0), ('class_queues_mixed', 0))
     for p, err in P3:
         print(p, err, *['%.2f' % study(n, ('panels', p, 'dma', 1), K, err=err)[0] for n in N], sep='\t')
     print('\n4. Scheduling by wide/narrow speed ratio, 128 tokens'); print('policy', .7, 1.4, 2.36, 3.8, sep='\t')

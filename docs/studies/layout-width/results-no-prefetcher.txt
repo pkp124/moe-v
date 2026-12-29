@@ -1,0 +1,16 @@
+2: LAYOUT vlen 1024 P64 tokens 1 dram MACx100/cycle 41
+2: LAYOUT vlen 1024 P64 tokens 1 l1 MACx100/cycle 551
+2: LAYOUT vlen 1024 P64 tokens 1 l2 MACx100/cycle 243
+2: LAYOUT vlen 1024 P64 tokens 1 l3 MACx100/cycle 93
+2: LAYOUT vlen 1024 P64 tokens 8 dram MACx100/cycle 274
+2: LAYOUT vlen 1024 P64 tokens 8 l1 MACx100/cycle 1128
+2: LAYOUT vlen 1024 P64 tokens 8 l2 MACx100/cycle 852
+2: LAYOUT vlen 1024 P64 tokens 8 l3 MACx100/cycle 501
+3: LAYOUT vlen 1024 P128 tokens 1 dram MACx100/cycle 69
+3: LAYOUT vlen 1024 P128 tokens 1 l1 MACx100/cycle 790
+3: LAYOUT vlen 1024 P128 tokens 1 l2 MACx100/cycle 413
+3: LAYOUT vlen 1024 P128 tokens 1 l3 MACx100/cycle 175
+3: LAYOUT vlen 1024 P128 tokens 8 dram MACx100/cycle 421
+3: LAYOUT vlen 1024 P128 tokens 8 l1 MACx100/cycle 1317
+3: LAYOUT vlen 1024 P128 tokens 8 l2 MACx100/cycle 1180
+3: LAYOUT vlen 1024 P128 tokens 8 l3 MACx100/cycle 795
