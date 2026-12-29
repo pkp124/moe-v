@@ -90,7 +90,8 @@ static void MOEV_CAT(block_, MOEV_TOKENS)(const int8_t *panel, size_t cols, size
 {
     if (fetch) {
         /* The loop only asks for rows further on, so ask for the first ones here. */
-        for (size_t row = 0; row < MOEV_ROWS_AHEAD && row < depth; row++) {
+        const size_t first_rows = MOEV_ROWS_AHEAD; /* GCC warns if this is a literal 0 */
+        for (size_t row = 0; row < first_rows && row < depth; row++) {
             moev_prefetch((uintptr_t) panel + row * MOEV_PANEL_COLS);
         }
         MOEV_CAT(steps_, MOEV_TOKENS)(panel, cols, depth, x, x_stride, out, out_stride, true);
