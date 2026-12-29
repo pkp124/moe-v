@@ -249,6 +249,16 @@ static void test_out_of_range(void)
         }
     }
 
+    /* Only the router overflows. */
+    static float huge_router[FIXTURE_EXPERTS * FIXTURE_WIDTH];
+    moev_moe router = *layer;
+    for (size_t i = 0; i < FIXTURE_EXPERTS * FIXTURE_WIDTH; i++) {
+        huge_router[i] = layer->router[i] * 1e38f;
+    }
+    router.router = huge_router;
+    CHECK(forward(&router, fixture_x, 2, &moev_default_schedule, 2, y) == MOEV_ERR_RANGE,
+          "overflow in the router");
+
     /* Only the last step overflows. */
     static float huge[FIXTURE_WIDTH];
     moev_expert experts[FIXTURE_EXPERTS];

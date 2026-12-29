@@ -37,7 +37,8 @@ int main(int argc, char **argv)
     CHECK(moev_expf(-1e30f) == moev_expf(-87.0f), "very small inputs");
     CHECK(moev_expf(1e30f) == moev_expf(88.0f), "very large inputs");
     CHECK(moev_silu(1e30f) == 1e30f, "silu of a very large input");
-    CHECK(fabsf(moev_silu(-1000.0f)) < 1e-30f, "silu of a very negative input");
+    CHECK(moev_silu(-89.0f) == 0.0f && moev_silu(-1e30f) == 0.0f, "silu of a very small input");
+    CHECK(isnan(moev_silu(-INFINITY)) && isnan(moev_silu(NAN)), "silu of what is not a number");
 
     CHECK(moev_round(2.5f) == 3 && moev_round(-2.5f) == -3, "halves");
     CHECK(moev_round(2.4f) == 2 && moev_round(-2.6f) == -3, "nearest");

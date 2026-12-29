@@ -51,6 +51,9 @@ static inline float moev_expf(float x)
 
 static inline float moev_silu(float x)
 {
+    if (x < -88.0f) {
+        return x * 0.0f; /* moev_expf stops at 88. Keeps -infinity visible as not a number. */
+    }
     return x / (1.0f + moev_expf(-x));
 }
 
