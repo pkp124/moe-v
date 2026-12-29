@@ -350,7 +350,7 @@ const FIGURES = {
             row
               .map((v, e) =>
                 soft
-                  ? `<span class="cell" style="background:color-mix(in srgb, var(--sun) ${Math.min(100, Math.round(v * 330))}%, var(--bg));color:${v > 0.15 ? "#1b1a17" : "var(--ink)"}">${percent(v)}</span>`
+                  ? `<span class="cell" style="background:color-mix(in srgb, var(--sun) ${Math.min(100, Math.round(v * 330))}%, var(--bg));color:${v > 0.2 ? "#1b1a17" : "var(--ink)"}">${percent(v)}</span>`
                   : `<span class="cell${v ? " on" : ""}">${scores[t][e].toFixed(1)}</span>`,
               )
               .join(""),
@@ -449,11 +449,10 @@ const FIGURES = {
       "4n4w": "4 narrow, 4 wide",
     };
     const loads = {
-      skewed: ["Prompt, uneven experts", [40, 22, 12, 8, 6, 4, 3, 1]],
-      even: ["Prompt, even experts", Array(8).fill(12)],
+      skewed: ["Uneven prompt", [40, 22, 12, 8, 6, 4, 3, 1]],
+      even: ["Even prompt", Array(8).fill(12)],
       single: ["One token", [0, 1, 0, 0, 0, 1, 0, 0]],
     };
-    const short = { experts: "Whole experts", equal: "Equal work", planned: "Planned", shared: "Shared list" };
     const stage = figure.querySelector(".stage");
     const find = (id) => figure.querySelector(`#${id}`);
     const fill = (id, list) => (find(id).innerHTML = list.map(([v, name]) => `<option value="${v}">${name}</option>`).join(""));
@@ -496,7 +495,7 @@ const FIGURES = {
       const bars = runs
         .map(
           ([p, r]) =>
-            `<div><span>${p === policy ? `<b>${short[p]}</b>` : short[p]}</span><i class="${p === policy ? "" : "dim"}" style="width:${(r.end / r.ideal / worst) * 100}%"></i><span>${(r.end / r.ideal).toFixed(2)}</span></div>`,
+            `<div><span>${p === policy ? `<b>${POLICIES[p]}</b>` : POLICIES[p]}</span><i class="${p === policy ? "" : "dim"}" style="width:${(r.end / r.ideal / worst) * 100}%"></i><span>${(r.end / r.ideal).toFixed(2)}</span></div>`,
         )
         .join("");
       const html =

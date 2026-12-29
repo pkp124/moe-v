@@ -53,9 +53,9 @@ function plan(tasks, believed) {
 }
 
 export const POLICIES = {
-  experts: "Whole experts, the same number for each core",
-  equal: "The same amount of work for each core",
-  planned: "Planned from measured speeds",
+  experts: "Whole experts",
+  equal: "Equal work",
+  planned: "Planned by speed",
   shared: "Shared list",
 };
 
