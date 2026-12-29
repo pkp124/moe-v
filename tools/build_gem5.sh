@@ -16,7 +16,7 @@ cd "$directory/source"
 if [ "$(git rev-parse --verify -q HEAD 2>/dev/null)" != "$commit" ]; then
   git init -q
   git fetch -q --depth 1 https://github.com/gem5/gem5.git "$commit"
-  git checkout -q FETCH_HEAD
+  git checkout -q --force FETCH_HEAD # an interrupted checkout leaves files
 fi
 
 # Without Ruby, a detailed cache model that the systems here don't use.
