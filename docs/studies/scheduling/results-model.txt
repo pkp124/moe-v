@@ -1,0 +1,49 @@
+busiest expert / mean, 128 tokens: 5.5
+claim 80.0 ns, steal attempt 95.0 ns; time / best possible (weight bytes read / minimum)
+
+1. Tiling, shared list, DMA one ahead
+tiling	1	8	32	128	512
+expert	2.91 (1.0x)	2.14 (1.0x)	2.62 (1.0x)	2.67 (1.0x)	2.71 (1.0x)
+tokens	2.91 (1.0x)	2.14 (1.0x)	1.73 (1.0x)	1.40 (1.5x)	1.19 (4.5x)
+panels	1.03 (1.0x)	1.02 (1.0x)	1.11 (1.0x)	1.04 (1.0x)	1.02 (1.0x)
+
+2. Transfers, panels, shared list
+memory	1	8	32	128	512
+caches only	5.72	5.87	5.41	2.40	1.38
+stride prefetch	1.26	1.15	1.40	1.13	1.04
+dma ahead 0	1.26	1.09	1.27	1.08	1.02
+dma ahead 1	1.03	1.02	1.11	1.04	1.02
+dma ahead 2	1.03	1.01	1.11	1.04	1.02
+dma ahead 3	1.03	1.01	1.11	1.04	1.02
+
+3. Scheduling, panels, DMA one ahead
+policy	1	8	32	128	512
+equal	0	1.03	1.12	1.75	1.80	1.82
+plan	0	1.02	1.08	1.21	1.03	1.04
+plan	0.3	1.02	1.05	1.51	1.54	1.55
+shared_unsorted	0	1.03	1.05	1.18	1.04	1.01
+shared	0	1.03	1.06	1.20	1.03	1.01
+shared_mixed	0	1.03	1.02	1.11	1.04	1.02
+steal	0	1.03	1.08	1.17	1.04	1.02
+steal_weighted	0	1.04	1.08	1.22	1.05	1.04
+class_queues	0	1.03	1.04	1.16	1.03	1.01
+
+4. Scheduling by wide/narrow speed ratio, 128 tokens
+policy	0.7	1.4	2.36	3.8
+equal	0	1.20	1.28	1.80	2.60
+plan	0	1.02	1.03	1.03	1.04
+plan	0.3	1.27	1.42	1.54	1.64
+shared_unsorted	0	1.02	1.03	1.04	1.05
+shared	0	1.02	1.03	1.03	1.04
+shared_mixed	0	1.03	1.03	1.04	1.05
+steal	0	1.04	1.06	1.04	1.06
+steal_weighted	0	1.03	1.06	1.05	1.09
+class_queues	0	1.02	1.03	1.03	1.04
+
+5. Weight block size, shared list, DMA one ahead
+block	1	8	32	128	512
+32 kB	1.01	1.02	1.10	1.03	1.01
+64 kB	1.01	1.02	1.11	1.03	1.01
+128 kB	1.03	1.02	1.11	1.04	1.02
+256 kB	1.05	1.02	1.13	1.05	1.02
+512 kB	1.10	1.04	1.16	1.06	1.04

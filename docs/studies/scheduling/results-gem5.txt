@@ -1,0 +1,28 @@
+claim_cost.c. The first five lines of each system claim back to back, the last five after some work. Times include the timer's own 14 cycles.
+CLAIM harts 2, shared counter: mean 61, worst hart 62 cycles, one claim per 74 cycles
+CLAIM harts 2, locked queue: mean 219, worst hart 237 cycles, one claim per 251 cycles
+CLAIM harts 2, own deque: mean 35, worst hart 35 cycles, one claim per 49 cycles
+CLAIM harts 2, steal, victim changes: mean 27, worst hart 27 cycles, one claim per 41 cycles
+CLAIM harts 2, nothing (timer only): mean 14, worst hart 14 cycles, one claim per 28 cycles
+CLAIM harts 2, shared counter: mean 53, worst hart 54 cycles, one claim per 1368 cycles
+CLAIM harts 2, locked queue: mean 61, worst hart 64 cycles, one claim per 1380 cycles
+CLAIM harts 2, own deque: mean 33, worst hart 33 cycles, one claim per 1347 cycles
+CLAIM harts 2, steal, victim changes: mean 27, worst hart 27 cycles, one claim per 1341 cycles
+CLAIM harts 2, nothing (timer only): mean 14, worst hart 14 cycles, one claim per 1329 cycles
+CLAIM harts 16, shared counter: mean 94, worst hart 96 cycles, one claim per 110 cycles
+CLAIM harts 16, locked queue: mean 2889, worst hart 3750 cycles, one claim per 3586 cycles
+CLAIM harts 16, own deque: mean 34, worst hart 35 cycles, one claim per 48 cycles
+CLAIM harts 16, steal, victim changes: mean 109, worst hart 116 cycles, one claim per 118 cycles
+CLAIM harts 16, nothing (timer only): mean 14, worst hart 14 cycles, one claim per 27 cycles
+CLAIM harts 16, shared counter: mean 33, worst hart 45 cycles, one claim per 1347 cycles
+CLAIM harts 16, locked queue: mean 720, worst hart 885 cycles, one claim per 2245 cycles
+CLAIM harts 16, own deque: mean 34, worst hart 35 cycles, one claim per 1349 cycles
+CLAIM harts 16, steal, victim changes: mean 66, worst hart 112 cycles, one claim per 1369 cycles
+CLAIM harts 16, nothing (timer only): mean 14, worst hart 14 cycles, one claim per 1328 cycles
+
+tiling.c on 1n1w, 48 tokens, 2048 x 1024 matrix. Tasks are narrow / wide.
+slices of 8 tokens:
+TILING tokens: cycles 22758029, tasks 3 / 3
+TILING panels: cycles 12188425, tasks 5 / 11
+slices of 4 tokens (SLICE = 4):
+TILING tokens: cycles 24325638, tasks 5 / 7

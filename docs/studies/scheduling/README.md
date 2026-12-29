@@ -1,0 +1,33 @@
+# Scheduling, tiling and transfers
+
+The evidence for [ADR 0013](../../adr/0013-scheduling.md) and [ADR 0014](../../adr/0014-tiling-and-transfers.md).
+
+| File | What it does |
+| --- | --- |
+| `layer_model.py` | Models one OLMoE layer on 8 + 8 cores. `python3 layer_model.py` needs NumPy and takes about half a minute |
+| `results-model.txt` | Its output |
+| `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
+| `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
+| `8n8w.yaml` | The 16-core system for `claim_cost.c` |
+| `results-gem5.txt` | Output of both programs on gem5 26.0 |
+
+To run the C programs, copy them to `firmware/` and `8n8w.yaml` to `systems/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
+
+```cmake
+moev_add_system(8n8w)
+moev_add_firmware_test(claim_cost SYSTEMS 1n1w 8n8w)
+moev_add_firmware_test(tiling SYSTEMS 1n1w)
+```
+
+## What the model assumes
+
+- 64 experts with 8 active, in int8. Expert popularity is skewed so that the busiest expert gets 5.5 times the average with 128 tokens. This is a guess at OLMoE's real spread, based on [published measurements](https://arxiv.org/pdf/2503.05066).
+- Core speeds measured on gem5 at 1 GHz: 4.8 multiply-adds per cycle on VLEN 256 and 11.3 on VLEN 1024 with 8 or more tokens, and 3.7 and 5.5 with one.
+- 36 GB/s of usable DRAM bandwidth, shared equally between copies. One copy gets at most 16 GB/s by DMA, 7.1 with a stride prefetcher and 0.44 without. The last two come from gem5 measurements.
+- Reading inputs, writing results and merging are free. Two cores that read the same weights both load DRAM.
+- Every result is an average of 6 random layers, or 4 for block sizes.
+
+## Limits
+
+- In `claim_cost.c`, no owner uses its queue while others steal from it, so real stealing costs more than shown.
+- gem5's MinorCPU and cache model are not a real chip. Use the numbers to compare options only.
