@@ -14,6 +14,7 @@ flowchart LR
     gen --> ld["Linker memory map"]
     gen --> qemu["QEMU options,<br/>one process per VLEN"]
     hdr --> rt["MoeV runtime"]
+    sch["Schedule<br/>struct + next_task"] --> rt
     ld --> fw["Bare-metal firmware"]
     rt --> fw
     k["Kernels, one variant per VLEN"] --> fw
@@ -21,6 +22,8 @@ flowchart LR
 ```
 
 The runtime and kernels know nothing about gem5. They see only the generated header.
+
+The system description holds hardware only. Every scheduling choice sits in the schedule, which can be replaced without touching kernels or the system file, and never changes results. See [ADR 0015](adr/0015-schedule-separate.md).
 
 ## Concepts
 
@@ -30,6 +33,7 @@ The runtime and kernels know nothing about gem5. They see only the generated hea
 | Worker | One thread pinned to one core | Never changes core |
 | Panel tensor | Weights stored in panels of 64 columns | The layout never names a VLEN |
 | Kernel | One name, with a variant per core class | Same inputs give the same output bits |
+| Schedule | Order of tasks, allowed cores, block size, blocks fetched ahead | Changes speed, never results |
 | Task | One panel of an expert's weights, applied to all its tokens | No vector register survives past its end |
 
 ## Running one MoE layer
@@ -46,7 +50,7 @@ flowchart TB
     d -.-> w
 ```
 
-Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. Each worker claims one task ahead, so the weights arrive while it computes:
+This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. Each worker claims one task ahead, so the weights arrive while it computes:
 
 ```mermaid
 sequenceDiagram

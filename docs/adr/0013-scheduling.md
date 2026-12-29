@@ -1,6 +1,6 @@
 # 0013. Claim tasks in order from one shared list
 
-**Status:** Proposed, 2026-12-29. Replaces [ADR 0003](0003-shared-task-queue.md).
+**Status:** Accepted, 2026-12-29, as the first schedule. Others can replace it ([ADR 0015](0015-schedule-separate.md)). Replaces [ADR 0003](0003-shared-task-queue.md).
 
 ## Context
 
@@ -71,7 +71,7 @@ flowchart LR
 - **Mixed order** alternates tasks that have many tokens with tasks that have few. Tasks with many tokens keep cores busy, and tasks with few keep DRAM busy, so running both at once uses the two together. Largest first, as in ADR 0003, does one and then the other.
 - Each worker claims one task ahead, so its data can arrive in time. A claimed task is never taken back.
 - A down task waits until its expert's gate and up tasks are done, tracked by one counter for each expert. Every task waits only for tasks earlier in the list, and workers run theirs in list order, so they can't block each other forever.
-- Policy stays behind one function, `next_task(hart)`, so another method can be tried without touching tasks or kernels.
+- Handing out tasks stays behind one function, `next_task`, so another method can be tried without touching tasks or kernels.
 
 ## Consequences
 
