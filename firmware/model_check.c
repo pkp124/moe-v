@@ -83,7 +83,7 @@ int hart_main(uint32_t hart)
     for (size_t i = 0; i < sizeof prompt_steps / sizeof prompt_steps[0]; i++) {
         hart_barrier();
         if (hart == 0) {
-            fits = prepare(prompt_steps[i], i == 1);
+            fits = prepare(prompt_steps[i], i == 0);
         }
         hart_barrier();
         if (!fits) {

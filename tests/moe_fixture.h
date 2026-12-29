@@ -6,7 +6,7 @@
 #include "moev/moe.h"
 
 /* The sizes are not multiples of the panel width. */
-enum { FIXTURE_WIDTH = 70, FIXTURE_HIDDEN = 130, FIXTURE_EXPERTS = 6, FIXTURE_MAX_TOKENS = 11 };
+enum { FIXTURE_WIDTH = 70, FIXTURE_HIDDEN = 130, FIXTURE_EXPERTS = 6, FIXTURE_MAX_TOKENS = 20 };
 
 typedef struct {
     const char *name;
@@ -17,7 +17,7 @@ typedef struct {
 
 /* In all cases every token picks expert 0. Expert 1 gets no tokens, unless
  * every token picks every expert. */
-enum { FIXTURE_CASES = 3 };
+enum { FIXTURE_CASES = 4 };
 extern const fixture_case fixture_cases[FIXTURE_CASES];
 
 /* Weights before they are quantized: [output * inputs + input]. */

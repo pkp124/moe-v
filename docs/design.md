@@ -50,7 +50,7 @@ flowchart TB
     d -.-> w
 ```
 
-This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. A worker with a scratchpad claims one task ahead, so a DMA can copy the weights while it computes (later step):
+This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. A worker with a scratchpad fetches one block ahead, so a DMA can copy the weights while it computes (later step). Here every task is one block:
 
 ```mermaid
 sequenceDiagram

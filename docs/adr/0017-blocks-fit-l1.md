@@ -57,7 +57,7 @@ Two sizes of block, one for L2 and a smaller one for L1, would add nothing: once
 - With 128 tokens, the layer model puts the shared list at 1.15 times the ideal time instead of 1.19, just at the limit of step 3.
 - **On 8 + 8 cores with 8 tokens it is 8% slower than whole panels.** The likely reason is that cores read the same DRAM banks at the same time, which [issue 26](https://github.com/pkp124/moe-v/issues/26) deals with. The sizes should be compared again after that.
 - Kernels add to existing sums, so callers set them to zero first. A new argument says in which passes to prefetch.
-- The sums of a task no longer stay in L1 with many tokens. That costs a wide core about 10% of its speed.
+- With many tokens, a wide core does 10.0 multiply-adds per cycle, against 10.9 when everything stays in L1. Inputs and sums that come from L2 explain about half of that. The rest is not explained.
 - Blocks are a multiple of two inputs, because kernels take inputs in pairs.
 - A schedule can still set another block size.
 

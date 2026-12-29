@@ -113,19 +113,19 @@ static size_t block_limit(const moev_run *run, uint32_t hart)
                                  : run->workers[hart].fast_bytes / (schedule->blocks_ahead + 1);
 }
 
-/* The size of the blocks of a task, except for the last one, which may be
- * smaller. They are about equal, so that no block is left with little work.
+/* The size of the next block of a task that has `left` bytes to go. The blocks
+ * of a task differ by one cut at most, so that none is left with little work.
  * Returns 0 if the task can't be cut into blocks within the limit. */
-static size_t block_size(const moev_task *task, size_t limit)
+static size_t block_size(const moev_task *task, size_t left, size_t limit)
 {
     size_t unit = task->cut_bytes;
-    if (task->weight_bytes <= limit) {
-        return task->weight_bytes;
+    if (left <= limit) {
+        return left;
     }
     if (unit == 0 || limit < unit) {
         return 0;
     }
-    size_t units = (task->weight_bytes - 1) / unit + 1;
+    size_t units = (left - 1) / unit + 1;
     size_t blocks = (units - 1) / (limit / unit) + 1;
     return ((units - 1) / blocks + 1) * unit;
 }
@@ -156,7 +156,8 @@ static moev_status check(const moev_run *run)
                 continue;
             }
             has_worker = true;
-            if (task->weight_bytes > 0 && block_size(task, block_limit(run, h)) == 0) {
+            if (task->weight_bytes > 0 &&
+                block_size(task, task->weight_bytes, block_limit(run, h)) == 0) {
                 return MOEV_ERR_BLOCK_SIZE;
             }
         }
@@ -275,12 +276,12 @@ static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
             return false;
         }
     }
-    size_t size = block_size(task, block_limit(run, hart));
     size_t left = task->weight_bytes - offset;
+    size_t size = block_size(task, left, block_limit(run, hart));
     if (size == 0) {
         size = left; /* next_task gave the task to a hart that it does not fit on */
     }
-    *block = (moev_block){.task = task, .offset = offset, .bytes = left < size ? left : size};
+    *block = (moev_block){.task = task, .offset = offset, .bytes = size};
     return true;
 }
 
