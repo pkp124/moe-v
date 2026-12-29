@@ -11,6 +11,7 @@
 
 #include "moev/status.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,7 +43,14 @@ typedef struct {
     const moev_task *task;
     size_t offset; /* in bytes, from the start of the weights */
     size_t bytes;
+    size_t done; /* bytes in earlier blocks of the task: 0 for its first block */
 } moev_block;
+
+/* Whether the task is finished after this block. */
+static inline bool moev_block_is_last(const moev_block *block)
+{
+    return block->done + block->bytes == block->task->weight_bytes;
+}
 
 /* What the runtime needs to know about a hart. */
 typedef struct {
@@ -79,14 +87,22 @@ typedef const moev_task *(*moev_next_task_fn)(const moev_run *run, void *state, 
 typedef struct {
     size_t block_bytes;    /* 0: fast_bytes / (blocks_ahead + 1) */
     uint32_t blocks_ahead; /* blocks fetched before they are needed */
+
+    /* Hart h starts each task h * start_apart bytes into its weights, or a little
+     * earlier, where a cut can be made. It does the part before that last. This
+     * keeps harts from reading the same DRAM banks at the same time (ADR 0019).
+     * 0: every hart starts at the beginning. */
+    size_t start_apart;
+
     enum moev_order order;
     const uint64_t *expert_harts; /* for each expert, bit h: hart h may run it. NULL: any hart */
     moev_next_task_fn next_task;  /* NULL: moev_next_shared */
     void *state; /* passed to next_task, which must reset it itself before each run */
 } moev_schedule;
 
-/* Mixed order (ADR 0013), for harts whose fast memory is a cache. Nothing is
- * fetched ahead here, because the kernels do that themselves (ADR 0016). */
+/* Mixed order (ADR 0013) and starts a little over 2 kB apart (ADR 0019), for harts whose fast
+ * memory is a cache. Nothing is fetched ahead here, because the kernels do that themselves (ADR
+ * 0016). */
 extern const moev_schedule moev_default_schedule;
 
 /* The built-in next_task: one shared list. Each hart takes the first task that
@@ -103,8 +119,8 @@ struct moev_run {
     const moev_worker *workers; /* indexed by hart */
     uint32_t num_workers;
 
-    /* Runs one block. The blocks of a task come in order, on the same hart, and
-     * none of them is left out. */
+    /* Runs one block. The blocks of a task run one after another on the same
+     * hart, and cover all its weights once. The first is not always at offset 0. */
     void (*run_block)(const moev_block *block, uint32_t hart, void *context);
     void *context;
 

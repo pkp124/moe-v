@@ -1,6 +1,6 @@
 # Scheduling, tiling and transfers
 
-The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md) and [ADR 0017](../../adr/0017-blocks-fit-l1.md).
+The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md) [ADR 0017](../../adr/0017-blocks-fit-l1.md) and [ADR 0019](../../adr/0019-start-apart.md).
 
 | File | What it does |
 | --- | --- |
@@ -10,6 +10,7 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
 | `block_size.c` | Bare-metal program that runs tasks cut into blocks of several sizes |
+| `start_apart.c` | Bare-metal program that runs tasks with the harts starting apart, or with space between panels |
 | `dram_speed.c` | Bare-metal program that measures the DRAM bandwidth that all cores reach together |
 | `8n8w.yaml` | The 16-core system for `claim_cost.c` |
 | `results-gem5.txt` | Output of the C programs on gem5 26.0 |
@@ -23,9 +24,10 @@ moev_add_firmware_test(tiling SYSTEMS 1n1w)
 moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(block_size SYSTEMS 1n 1w 1n1w 8n8w)
+moev_add_firmware_test(start_apart SYSTEMS 1n1w 2n2w 8n8w)
 ```
 
-`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
+`fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. `start_apart.c` has its settings at the top as well, and runs one case at a time. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
 
 ## What the model assumes
 

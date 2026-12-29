@@ -255,3 +255,25 @@ kernel_speed.c on 1n1w with kernels that prefetch only in the first pass, and no
    weights in l3, tokens 1: MAC/cycle 4.26
    weights in dram, tokens 8: MAC/cycle 10.24
    weights in dram, tokens 1: MAC/cycle 3.49
+
+start_apart.c on 8n8w, cycles. Blocks of 16384 bytes unless given.
+starts apart, tokens 1:  0: 852431  2176: 591817  4224: 560497  6272: 577215  8320: 571845  10368: 578701  18560: 592544  26752: 572285  80896: 573355
+starts apart, tokens 8:  0: 1294906  1152: 1034928  2176: 943840  3200: 872233  4224: 825235  5248: 772462  6272: 757850  8320: 743568  10368: 730327  14464: 718177  18560: 794586  26752: 820402  80896: 719062
+starts apart, tokens 32: 0: 2693162  10368: 1982652
+starts 10368 apart, tokens 8, block bytes 8192: 822202  32768: 717369
+starts 10368 apart, tokens 32, block bytes 32768: 2284831
+gap between panels, starts 0 apart, tokens 1: 0: 852431  64: 965447  1088: 582086  2112: 581785  4160: 573617
+gap between panels, starts 0 apart, tokens 8: 0: 1203078  1088: 772919  2112: 782828
+   The two results without a gap or a distance differ by 7%, because the weights lie at another address.
+DRAM of these runs, average of both channels:
+   tokens 1, no gap:   37% row hits, 203 ns for each read, 6.45 MB read
+   tokens 1, gap 2112: 11% row hits, 107 ns for each read, 6.50 MB read
+   tokens 1, no gap, addr_mapping RoCoRaBaCh:   21% row hits, 132 ns for each read, 641910 cycles
+   tokens 1, gap 2112, addr_mapping RoCoRaBaCh: 12% row hits, 110 ns for each read, 588744 cycles
+
+start_apart.c on 1n1w and 2n2w, multiply-adds per 100 cycles with 1, 8 and 32 tokens
+   1n1w, starts 0 apart: 527 1272 1348   10368 apart: 529 1274 1349
+   2n2w, starts 0 apart: 877 2455 2603   10368 apart: 888 2448 2596
+
+layer_speed.c of studies/float-parts on 8n8w, with weights of its own for each expert, cycles
+   starts 0 apart: 7667654   10368 apart: 5689904

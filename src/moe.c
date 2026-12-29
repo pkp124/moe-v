@@ -310,13 +310,13 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     size_t cols = left < MOEV_PANEL_COLS ? left : MOEV_PANEL_COLS;
     int32_t *sums = s->sums + (size_t) hart * pass->tokens * MOEV_PANEL_COLS;
 
-    if (block->offset == 0) {
+    if (block->done == 0) {
         for (size_t i = 0; i < (size_t) task->tokens * MOEV_PANEL_COLS; i++) {
             sums[i] = 0;
         }
     }
     multiply(pass, block, cols, hart, sums);
-    if (block->offset + block->bytes < task->weight_bytes) {
+    if (!moev_block_is_last(block)) {
         return;
     }
     finish(pass, task, cols, sums);
