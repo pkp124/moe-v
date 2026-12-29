@@ -5,7 +5,7 @@ include(FetchContent)
 FetchContent_Declare(
   riscv
   GIT_REPOSITORY https://github.com/pkp124/riscv.git
-  GIT_TAG 40b53c35a81c5f84a11235cc1c7c7b2b01d8d228
+  GIT_TAG 5b0a266483d25da2887cc9bae16babf775828dcd
   # Only the scripts are used. This folder has no CMakeLists.txt, so the
   # repository's own build is not added.
   SOURCE_SUBDIR platforms/gem5)
