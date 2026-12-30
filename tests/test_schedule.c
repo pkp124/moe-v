@@ -546,6 +546,85 @@ static void test_order(void)
     }
 }
 
+/* Equal tasks next to each other are sorted as one, which must not show. */
+static void test_order_with_equal_tasks(void)
+{
+    enum { COUNT = 60 };
+    moev_task list[COUNT];
+    moev_worker worker = {.fast_bytes = BLOCK};
+    moev_schedule schedule = {.order = MOEV_ORDER_LARGEST_FIRST};
+    uint32_t bits = 1;
+
+    for (int round = 0; round < 50; round++) {
+        for (uint32_t i = 0; i < COUNT; i++) {
+            bits = bits * 1664525 + 1013904223;
+            list[i] = (moev_task){.stage = bits >> 31 ? MOEV_DOWN : MOEV_GATE_UP,
+                                  .tokens = 1 + (bits >> 29 & 1),
+                                  .weight_bytes = 1 + (bits >> 27 & 1)};
+            if (i > 0 && (bits >> 20 & 3)) {
+                list[i] = list[i - 1];
+            }
+        }
+        moev_run run = make_run(&schedule, &worker, 1);
+        run.tasks = list;
+        run.num_tasks = COUNT;
+        CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+
+        /* Take the first of the best tasks that are left, again and again. */
+        bool taken[COUNT] = {false};
+        for (uint32_t place = 0; place < COUNT; place++) {
+            uint32_t best = COUNT;
+            for (uint32_t i = 0; i < COUNT; i++) {
+                if (taken[i]) {
+                    continue;
+                }
+                if (best == COUNT || list[i].stage < list[best].stage ||
+                    (list[i].stage == list[best].stage &&
+                     list[i].tokens * list[i].weight_bytes >
+                         list[best].tokens * list[best].weight_bytes)) {
+                    best = i;
+                }
+            }
+            taken[best] = true;
+            CHECK(run.list[place] == &list[best], "round %d, place %u has task %td, not %u", round,
+                  place, run.list[place] - list, best);
+        }
+    }
+}
+
+/* A task that does not fit is found behind one of the same expert that does. */
+static void test_refuses_later_tasks(void)
+{
+    static const struct {
+        size_t weight_bytes;
+        size_t cut_bytes;
+        moev_status status;
+    } cases[] = {
+        {BLOCK, 0, MOEV_OK},
+        {BLOCK + 1, 0, MOEV_ERR_BLOCK_SIZE},
+        {2 * BLOCK, CUT, MOEV_OK},
+        {2 * BLOCK, 0, MOEV_ERR_BLOCK_SIZE},
+    };
+    moev_worker worker = {.fast_bytes = BLOCK};
+    moev_schedule schedule = {0};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        moev_task list[2] = {
+            {.tokens = 1, .weight_bytes = BLOCK},
+            {.tokens = 1, .weight_bytes = cases[i].weight_bytes, .cut_bytes = cases[i].cut_bytes}};
+        for (int same_weights = 0; same_weights < 2; same_weights++) {
+            if (same_weights) { /* only the cuts differ */
+                list[0].weight_bytes = list[1].weight_bytes;
+                list[0].cut_bytes = CUT;
+            }
+            moev_run run = make_run(&schedule, &worker, 1);
+            run.tasks = list;
+            run.num_tasks = 2;
+            moev_status status = moev_run_init(&run, workspace);
+            CHECK(status == cases[i].status, "case %zu: status %d", i, (int) status);
+        }
+    }
+}
+
 static moev_status try_init(moev_schedule schedule, size_t fast_bytes_1)
 {
     moev_worker workers[2] = {{.fast_bytes = 8 * BLOCK}, {.fast_bytes = fast_bytes_1}};
@@ -631,6 +710,8 @@ int main(int argc, char **argv)
     }
     make_tasks();
     test_order();
+    test_order_with_equal_tasks();
+    test_refuses_later_tasks();
     test_claims_ahead();
     test_cuts();
     test_starts();

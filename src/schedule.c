@@ -53,6 +53,11 @@ const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t har
     return NULL;
 }
 
+static uint64_t work(const moev_task *task)
+{
+    return (uint64_t) task->tokens * task->weight_bytes;
+}
+
 /* Gate and up tasks before down tasks, then most work first. Tasks that are
  * equal stay in the order in which they were listed. */
 static bool goes_before(const moev_task *a, const moev_task *b, enum moev_order order)
@@ -60,10 +65,8 @@ static bool goes_before(const moev_task *a, const moev_task *b, enum moev_order 
     if (a->stage != b->stage) {
         return a->stage == MOEV_GATE_UP;
     }
-    uint64_t work_a = (uint64_t) a->tokens * a->weight_bytes;
-    uint64_t work_b = (uint64_t) b->tokens * b->weight_bytes;
-    if (order != MOEV_ORDER_AS_LISTED && work_a != work_b) {
-        return work_a > work_b;
+    if (order != MOEV_ORDER_AS_LISTED && work(a) != work(b)) {
+        return work(a) > work(b);
     }
     return a < b;
 }
@@ -94,6 +97,35 @@ static void sort(const moev_task **list, size_t count, enum moev_order order)
         list[0] = list[last];
         list[last] = swap;
         sift_down(list, 0, last, order);
+    }
+}
+
+/* The task after the last one that is next to `task` and equal to it for every
+ * order. Tasks of one matrix are, so there are far fewer groups than tasks. */
+static const moev_task *group_end(const moev_task *task, const moev_task *end)
+{
+    const moev_task *next = task + 1;
+    while (next < end && next->stage == task->stage && work(next) == work(task)) {
+        next++;
+    }
+    return next;
+}
+
+/* Puts the tasks in order, by sorting groups of equal tasks. `groups` has room
+ * for a pointer to every task. */
+static void sort_tasks(const moev_run *run, const moev_task **sorted, const moev_task **groups)
+{
+    const moev_task *end = run->tasks + run->num_tasks;
+    size_t num_groups = 0;
+    for (const moev_task *task = run->tasks; task < end; task = group_end(task, end)) {
+        groups[num_groups++] = task;
+    }
+    sort(groups, num_groups, run->schedule->order);
+    for (size_t g = 0; g < num_groups; g++) {
+        const moev_task *after = group_end(groups[g], end);
+        for (const moev_task *task = groups[g]; task < after; task++) {
+            *sorted++ = task;
+        }
     }
 }
 
@@ -131,6 +163,13 @@ static size_t block_size(const moev_task *task, size_t left, size_t limit)
     return ((units - 1) / blocks + 1) * unit;
 }
 
+/* Whether two tasks fit on the same harts. */
+static bool fits_like(const moev_task *a, const moev_task *b)
+{
+    return a->expert == b->expert && a->weight_bytes == b->weight_bytes &&
+           a->cut_bytes == b->cut_bytes;
+}
+
 static moev_status check(const moev_run *run)
 {
     const moev_schedule *schedule = run->schedule;
@@ -150,6 +189,9 @@ static moev_status check(const moev_run *run)
         const moev_task *task = &run->tasks[i];
         if (task->expert >= run->num_experts || task->stage > MOEV_DOWN) {
             return MOEV_ERR_SCHEDULE;
+        }
+        if (i > 0 && fits_like(task, task - 1)) {
+            continue; /* checked already */
         }
         bool has_worker = false;
         for (uint32_t h = 0; h < run->num_workers; h++) {
@@ -208,14 +250,13 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     for (uint32_t i = 0; i < run->num_tasks; i++) {
         const moev_task *task = &run->tasks[i];
         atomic_init(&s->progress[i], 0);
-        sorted[i] = task;
         if (task->stage == MOEV_GATE_UP) {
             gate_up++;
             atomic_fetch_add_explicit(&s->unfinished[task->expert], 1, memory_order_relaxed);
         }
     }
 
-    sort(sorted, run->num_tasks, run->schedule->order);
+    sort_tasks(run, sorted, list);
     run->list = sorted;
     if (run->schedule->order == MOEV_ORDER_MIXED) {
         alternate(list, sorted, gate_up);
