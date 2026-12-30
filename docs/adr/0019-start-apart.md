@@ -1,6 +1,6 @@
 # 0019. Each core starts at another place in its panel
 
-**Status:** Proposed
+**Status:** Accepted, 2026-12-30
 
 ## Context
 
@@ -60,7 +60,7 @@ Two ways to start apart were left out. Random places would make runs hard to rep
 
 - With one token, 16 cores read 11.1 bytes per cycle. `dram_speed.c` reaches 11.2 at most.
 - On 1 + 1 cores, starting at the beginning would be 1% faster still. One or two cores don't get in each other's way.
-- On many cores, `start_apart` = 0 is now slower than before: 8.59 million cycles for the layer on 8 + 8 cores, because all cores ask for their first rows at once.
+- On many cores, `start_apart` = 0 is now slower than before: 8.59 million cycles for the layer on 8 + 8 cores, probably because all cores ask for their first rows at once.
 - Blocks of 16 kB stay the default ([ADR 0017](0017-blocks-fit-l1.md)). Blocks of 32 kB are 2% faster with 8 tokens, but 15% slower with 32. This was measured before kernels prefetched their first rows.
 - The first block of a task is no longer always at offset 0. Code that runs blocks must use `moev_block.done`.
 - The best distance depends on the DRAM. A chip that spreads its banks in another way may need another one, or none.

@@ -25,7 +25,7 @@ endforeach()
 set_source_files_properties(router_layout.c PROPERTIES COMPILE_OPTIONS -march=rv64gcv)
 ```
 
-By default, all experts in `layer_speed.c` share one set of weights, which is larger than the L3 of these systems. With `OWN_WEIGHTS=1`, each expert has its own, which a larger L3 needs. `START_APART` sets how far apart harts start ([ADR 0019](../../adr/0019-start-apart.md)).
+By default, all experts in `layer_speed.c` share one set of weights, 6 MB in all. That is larger than the L3 of the systems with one or two cores. `8n8w` has 8 MB of L3, so it needs `OWN_WEIGHTS=1`, which gives each expert its own weights. `START_APART` sets how far apart harts start ([ADR 0019](../../adr/0019-start-apart.md)).
 
 ## Whole layer, one token
 
