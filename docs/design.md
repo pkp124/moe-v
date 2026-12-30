@@ -84,6 +84,20 @@ Before the tasks, the cores divide the tokens to choose experts and quantize the
 
 Against double precision with weights that were not quantized, the error on small random layers is 1% to 2%. The float parts use the vector unit, with one version for every VLEN and a scalar one that gives the same bits. See [ADR 0018](adr/0018-float-parts.md). See also [ADR 0013](adr/0013-scheduling.md) for the scheduling options and [ADR 0014](adr/0014-tiling-and-transfers.md) for tiling and transfers.
 
+## Running OLMoE
+
+Step 4 adds the parts around the MoE layer. This is planned, not built:
+
+```mermaid
+flowchart LR
+    f[("Weights file,<br/>mapped into memory")] -.-> d
+    t["Token numbers"] --> e["Embedding"] --> d["16 layers:<br/>attention, then MoE,<br/>normalized before each"] --> o["Output layer"] --> n["Next token"]
+    n --> e
+    d <--> c[("Keys and values of<br/>earlier tokens")]
+```
+
+The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md).
+
 ## Weight layout
 
 Register grouping (LMUL) lets a narrow core cover the same 64 columns as a wide one:

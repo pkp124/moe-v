@@ -1,0 +1,101 @@
+# 0020. OLMoE outside the experts: int8 matrices, float for the rest
+
+**Status:** Proposed, 2026-12-30
+
+## Context
+
+MoeV has the MoE layer. To run [OLMoE-1B-7B](https://huggingface.co/allenai/OLMoE-1B-7B-0125/blob/main/config.json) it also needs the parts around it ([issue 24](https://github.com/pkp124/moe-v/issues/24)). They must give the same bits on every target.
+
+```mermaid
+flowchart LR
+    t["Token"] --> e["Embedding"] --> n1
+    subgraph layer["16 layers"]
+        n1["Normalize"] --> a["Attention<br/>16 heads"] --> p1((+)) --> n2["Normalize"] --> m["MoE layer<br/>(built)"] --> p2((+))
+    end
+    p2 --> n3["Normalize"] --> o["Output layer<br/>50,304 scores"] --> b["Best score:<br/>next token"]
+```
+
+Inside attention:
+
+```mermaid
+flowchart LR
+    x["Input"] --> q["q matrix"] --> qn["Normalize"] --> qr["Rotate by<br/>position"] --> s["Scores against<br/>all earlier keys"]
+    x --> k["k matrix"] --> kn["Normalize"] --> kr["Rotate by<br/>position"] --> kc[("Keys")] --> s
+    x --> v["v matrix"] --> vc[("Values")] --> w
+    s --> sm["Softmax"] --> w["Weighted sum<br/>of values"] --> om["o matrix"]
+```
+
+Weights read for each generated token:
+
+| Part | Million weights | Share |
+| --- | --- | --- |
+| Experts | 805 | 68% |
+| Attention matrices | 268 | 23% |
+| Output layer | 103 | 9% |
+| Router | 2 | 0.2% |
+
+## Options
+
+**Attention matrices and output layer**
+
+| Option | Cycles per layer for the attention matrices, from L1, VLEN 256 and 1024 | Seconds per token on QEMU, one thread | All weights |
+| --- | --- | --- | --- |
+| **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 9.3 and 8.5 | 7.2 GB |
+| Float | 13 M and 8.4 M | 11.7 and 9.2 | 8.3 GB |
+
+These are calculated from measured speeds. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
+
+**Rounding in the rest: normalization, rotation, attention scores, softmax**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Float, with the functions of the MoE layer** | Nearly all of it exists. At 256 tokens it is 17 million multiplications per token, 1.4% of the total | Keys and values take 262 kB for each token |
+| int8 keys and values | A quarter of that memory | One more place that loses accuracy, and new kernels |
+
+**Sharing the work between cores**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Panels of the matrices as tasks in the shared list, and heads taken from a counter** | Uses the runtime that exists. Faster on several cores | A little more code than one core |
+| One core does everything but the experts | Least code | A third of the weights would be read by one core while the others wait |
+
+**Weights file**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Our own flat file, already in panels** | Mapped into memory and used in place. Loading only checks a header and sets pointers, so firmware can do it too | Other tools can't read it |
+| Safetensors | A standard | Needs a JSON parser in C, and doesn't align data to cache lines |
+| GGUF | A standard in llama.cpp | A larger parser, and its int8 format is not our layout |
+
+**Text**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Prompts stored as token numbers, and text made by a script** | No code in C | The program itself can't take text |
+| Tokenizer in C | Text in, text out | Needs Unicode rules and a vocabulary of 50,000 entries, and tests nothing about MoeV |
+
+## Decision
+
+1. **The q, k, v, o and output matrices are int8** with one scale for each output, and use the panels and kernels of the experts. Inputs get one scale for each token, as in the MoE layer.
+2. **Everything else is float.** The embedding is a float table too: int8 would save 0.3 GB of 7.2.
+3. **Square roots are allowed** next to `+ - * /`. IEEE 754 defines their result exactly, so they give the same bits on every target. Compilers must use the instruction, not a C library (`-fno-math-errno`).
+4. **The converter computes the sines and cosines** for all 4,096 positions and stores them with the weights (2 MB). They then need no code and can't differ between targets.
+5. **Keys are stored as `[head][input][position]`** and values as `[head][position][input]`. Scores for all earlier positions are then added up at once, one input after the other, as the router does ([ADR 0018](0018-float-parts.md)).
+6. **All cores share the work**: matrix panels through the shared list, and heads through a counter.
+7. **Weights are one flat file in the final layout.** Prompts are stored as token numbers.
+
+**Why:** the matrices hold nearly all of the work, and the int8 path for them is built, fast and exact. The rest is small, so the simplest version that keeps the same bits is enough.
+
+## Consequences
+
+- Attention needs one new vector function, or none: the router's sum gets a distance between rows as an argument.
+- Computing several prompt tokens at once needs no mask. Each token only reads as many positions as came before it, and itself.
+- The sums of squares in normalization are added in order, by scalar code. That is about 8,000 values per layer and token.
+- **Main risk:** one scale for each token may be too coarse where a few values are much larger than the rest, which is [known to happen](https://arxiv.org/pdf/2405.14428) in models with this kind of feed-forward layer. Issue 10 compares the int8 model with the published one before the kernels are written. If it chooses clearly other tokens, this record is opened again.
+- The reference run and MoeV round differently in float. So the reference also stores by how much each best score wins, and only prompts where that is clearly more than rounding are used.
+- 32 prompt tokens and 32 generated ones take up to 10 minutes on QEMU with one thread.
+- The full model needs a 7.2 GB file, so CI runs a small random model through the same code.
+
+## Evidence
+
+[studies/olmoe-parts](../studies/olmoe-parts/README.md). The structure follows [the model's code in transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/olmoe/modular_olmoe.py).
