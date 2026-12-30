@@ -17,7 +17,8 @@ SPEED_LATER = {'n': 4.63, 'w': 9.98}                  # there, for the tokens af
 CLAIM, STEAL = 80., 95.         # cycles with 16 harts competing, measured on gem5 (claim_cost.c)
 
 
-def macs_per_ns(kind, tokens, ratio, speed=SPEED):
+def macs_per_ns(kind, tokens, ratio, speed=None):
+    speed = speed or SPEED                 # looked up here, so that ideal_time.py can replace it
     r8, r1 = speed[kind]
     if kind == 'w' and ratio:
         k = ratio * speed['n'][0] / r8

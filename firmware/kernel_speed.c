@@ -9,12 +9,12 @@
 
 #include <stddef.h>
 
-/* Each panel is 16 kB of weights. The last level is read from more memory than
- * any cache holds. */
+/* Each panel is 16 kB of weights. */
 enum { DEPTH = 256, MAX_TOKENS = 8, PANEL_BYTES = DEPTH * MOEV_PANEL_COLS };
-enum { WEIGHT_BYTES = 3 << 20 };
+enum { MAX_WEIGHT_BYTES = 48 << 20 };
 
-static int8_t weights[WEIGHT_BYTES] MOEV_NOINIT;
+static int8_t weights[MAX_WEIGHT_BYTES] MOEV_NOINIT;
+static size_t weight_bytes; /* more than any cache holds */
 static int8_t inputs[MAX_TOKENS * DEPTH] MOEV_NOINIT;
 static int32_t results[MAX_TOKENS * MOEV_PANEL_COLS] MOEV_NOINIT;
 
@@ -35,7 +35,7 @@ static void time_level(const moev_kernel_i8 *kernel, const char *level, size_t b
                        enum moev_fetch fetch)
 {
     size_t count = bytes / PANEL_BYTES;
-    if (bytes < WEIGHT_BYTES) {
+    if (bytes < weight_bytes) {
         run_panels(kernel, count, tokens, fetch); /* bring the weights into the cache */
     }
     uint64_t cycles = run_panels(kernel, count, tokens, fetch);
@@ -72,8 +72,8 @@ static void time_kernel(uint32_t hart)
             time_level(kernel, moev_levels[l].name, size / 2, 1, fetch);
             fetch = MOEV_FETCH_FIRST_PASS; /* from the second cache on */
         } else if (moev_levels[l].kind == MOEV_MEM_DRAM) {
-            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, MAX_TOKENS, fetch);
-            time_level(kernel, moev_levels[l].name, WEIGHT_BYTES, 1, fetch);
+            time_level(kernel, moev_levels[l].name, weight_bytes, MAX_TOKENS, fetch);
+            time_level(kernel, moev_levels[l].name, weight_bytes, 1, fetch);
         }
     }
 }
@@ -131,11 +131,25 @@ static void time_float_ops(const moev_float_ops *ops)
     MOEV_TIME("copy", 256, ops->copy(weights, inputs, 256));
 }
 
+/* One and a half times the largest cache. */
+static size_t bytes_for_dram(void)
+{
+    size_t largest = 2 * PANEL_BYTES;
+    for (size_t l = 0; l < MOEV_NUM_LEVELS; l++) {
+        for (size_t c = 0; moev_levels[l].kind == MOEV_MEM_CACHE && c < MOEV_NUM_CLASSES; c++) {
+            size_t size = moev_levels[l].size[c];
+            largest = size > largest ? size : largest;
+        }
+    }
+    return largest / 2 * 3;
+}
+
 int hart_main(uint32_t hart)
 {
     if (hart == 0) {
+        weight_bytes = bytes_for_dram();
         /* The values do not matter for timing. */
-        for (size_t i = 0; i < sizeof weights / 8; i++) {
+        for (size_t i = 0; i < weight_bytes / 8 && weight_bytes <= MAX_WEIGHT_BYTES; i++) {
             ((uint64_t *) (void *) weights)[i] = i * 0x0101;
         }
         for (size_t i = 0; i < sizeof inputs; i++) {
@@ -143,6 +157,9 @@ int hart_main(uint32_t hart)
         }
     }
     hart_barrier();
+    if (weight_bytes > MAX_WEIGHT_BYTES) {
+        return 1; /* the caches are too large for this program */
+    }
 
     while (turn != hart) {
     }
