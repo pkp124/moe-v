@@ -51,8 +51,9 @@ endforeach()
 
 ## Limits
 
-- The model leaves out inputs, results and float parts, so its times are too close to the ideal: 1.15 for the shared list with 128 tokens, against 1.42 on gem5.
-- `schedules.c` gives experts the same skew as the model, with one or two random draws. For "same number of experts", experts are dealt out by number, starting with the narrow cores.
+- The model leaves out inputs, results and float parts, so its times are too close to the ideal: 1.15 for the shared list with 128 tokens, against 1.38 on gem5.
+- `schedules.c` gives experts the same skew as the model, with one or two random draws. For "same number of experts", experts are dealt out by number, starting with the narrow cores. The large layer has weights of zero, so quantizing gate times up takes a shortcut, which makes that small part look cheaper than it is.
+- The ideal time depends on the speeds from L1, which differ by up to 3% between builds.
 - For kernels that prefetch, the model spreads the DRAM reads over the whole task, but a kernel reads DRAM only in its first pass. It is therefore too optimistic when many cores run a few tokens: 0.58 million cycles for the 8-token case of `fetch_ahead.c` on 8 + 8 cores, against 0.81 on gem5 with space between panels.
 - In `claim_cost.c`, no owner uses its queue while others steal from it, so real stealing costs more than shown.
 - gem5's MinorCPU and cache model are not a real chip. Use the numbers to compare options only.

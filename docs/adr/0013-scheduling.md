@@ -79,17 +79,17 @@ One layer of OLMoE's size on 8 + 8 cores, with the real runtime and kernels ([is
 
 | Schedule | 1 token | 32 tokens | 128 tokens |
 | --- | --- | --- | --- |
-| **Shared list, mixed order** | **4.58 (1.02)** | **36.7 (1.11)** | **70.9 (1.42)** |
-| Shared list, largest first | 4.64 (1.03) | 38.3 (1.16) | 74.3 (1.48) |
-| Two ends | 4.61 (1.03) | 36.4 (1.10) | 68.9 (1.37) |
-| Own list from the planned split, then help others | 4.63 (1.03) | 37.6 (1.13) | 73.3 (1.46) |
-| Planned split, by measured core speed | 5.75 (1.28) | 47.9 (1.45) | 94.7 (1.89) |
-| Same work for each core | 4.58 (1.02) | 46.1 (1.39) | 134.6 (2.69) |
+| **Shared list, mixed order** | **4.58 (1.02)** | **36.7 (1.11)** | **70.9 (1.38)** |
+| Shared list, largest first | 4.64 (1.03) | 38.3 (1.16) | 74.3 (1.45) |
+| Two ends | 4.61 (1.03) | 36.4 (1.10) | 68.9 (1.34) |
+| Own list from the planned split, then help others | 4.63 (1.03) | 37.6 (1.13) | 73.3 (1.43) |
+| Planned split, by measured core speed | 5.75 (1.28) | 47.9 (1.45) | 94.7 (1.84) |
+| Same work for each core | 4.58 (1.02) | 46.1 (1.39) | 134.6 (2.62) |
 | Same number of experts for each core | 7.67 (1.71) | 60.2 (1.82) | Not measured |
 
-- **The shared list is the right choice.** With 128 tokens it takes 47% less time than the same work for each core, and 25% less than a planned split.
-- **Plans fail because speeds aren't fixed.** The planned split assumes that a wide core does 2.3 times the work of a narrow one. With the shared list it was 2.0 with 128 tokens, and about 1 with one token, when every core waits for DRAM. Cores with a list of their own also seem to do their small tasks at the same time, and then all wait for DRAM together.
-- **Mixed order beats largest first** by 4% to 5% with 32 and 128 tokens, as the model said. A second random draw of experts with 32 tokens gave the same 4%.
+- **The shared list is the right choice.** With 128 tokens it takes 47% less time than the same work for each core, and 25% less than a planned split. With one token, the same work for each core is as fast, and the same number of experts is slow because all 8 experts go to the 8 narrow cores.
+- **Plans fail because speeds aren't fixed.** The planned split assumes that a wide core does 2.3 times the work of a narrow one. With the shared list it was 2.0 with 128 tokens, and about 1 with one token, when every core waits for DRAM. The plan uses the speeds with 8 tokens in every case. Cores with a list of their own also seem to do their small tasks at the same time, and then all wait for DRAM together.
+- **Mixed order beats largest first** by 4% to 5% with 32 and 128 tokens. The model expected 2% and 10%. A second random draw of experts with 32 tokens gave the same 4%.
 - **Scheduling costs almost nothing.** With the shared list, cores wait 0.1% to 0.2% of the time for the last task, and spend 0.04% to 0.3% taking tasks:
 
 | Cores | 1 + 1 | 2 + 2 | 4 + 4 | 8 + 8 |
@@ -97,7 +97,7 @@ One layer of OLMoE's size on 8 + 8 cores, with the real runtime and kernels ([is
 | Time spent taking tasks, 1 token | 0.31% | 0.28% | 0.18% | 0.10% |
 | Cycles for each task, with the timer's own 14 | 110 | 115 | 131 | 134 |
 
-**With 128 tokens the shared list still takes 1.42 times the ideal time, not the 1.15 that was the goal.** The whole layer takes 1.51 times the ideal. The time goes to work inside the tasks, which every schedule has:
+**With 128 tokens the shared list still takes 1.38 times the ideal time, not the 1.15 that was the goal.** The whole layer takes 1.47 times the ideal. The time goes to work inside the tasks, which every schedule has:
 
 | Where 71.2 million cycles go, average for each core | Million cycles |
 | --- | --- |
@@ -108,13 +108,13 @@ One layer of OLMoE's size on 8 + 8 cores, with the real runtime and kernels ([is
 | Float parts: scaling, `silu`, and multiplying gate by up | 3.0 |
 | Everything else, such as waiting for gate and up tasks | 1.3 |
 
-The model missed this because it assumes that inputs and results are free. The first row is more than the ideal of 50.1, because the narrow cores did a larger share than their speed suggests.
+The model missed this because it assumes that inputs and results are free. The first row is more than the ideal of 51.4, because the narrow cores did a larger share than their speed suggests.
 
-**Two ends is 3% faster** with 128 tokens and 1% with 32. Wide cores take the largest tasks, and narrow cores the smallest, which wait for DRAM anyway. It is not the default, because it has to know which cores are fast, and it has been measured on one system only.
+**Two ends is 3% faster** with 128 tokens and 1% with 32, but 1% slower with one. Wide cores take the largest tasks, and narrow cores the smallest, which wait for DRAM anyway. It is not the default, because it has to know which cores are fast, and it has been measured on one system only.
 
 ## Consequences
 
-- Scheduling matters for prompts. With a single token, DRAM is the limit and every method comes within a few percent.
+- Scheduling matters most for prompts. With a single token, DRAM is the limit, and every method that lets cores help each other comes within a few percent. So does the same work for each core.
 - Around 32 tokens, about 11% is still lost, because compute and DRAM are both near their limit.
 - To get closer to the ideal time, the tasks have to get faster, not the schedule ([issue 34](https://github.com/pkp124/moe-v/issues/34)).
 - **Move to a list per processor** if claims take more than 1% of the time, or if memory becomes attached to processors. **Move to work stealing** if tasks start to appear while others run.
