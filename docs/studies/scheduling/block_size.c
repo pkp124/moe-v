@@ -35,7 +35,7 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     size_t depth = block->bytes / MOEV_PANEL_COLS;
     (void) context;
 
-    if (first == 0) {
+    if (block->done == 0) {
         for (size_t i = 0; i < task->tokens * MOEV_PANEL_COLS; i++) {
             sums[hart][i] = 0;
         }

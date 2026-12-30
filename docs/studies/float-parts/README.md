@@ -8,13 +8,14 @@ The evidence for [ADR 0018](../../adr/0018-float-parts.md), measured on gem5 26.
 | `router_layout.c` | The router with both layouts, and with prefetching |
 | `copy_cost.c` | An int8 panel with its inputs copied or read in place |
 
-To run them, copy them to `firmware/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
+To run them, copy them to `firmware/`, and `../scheduling/8n8w.yaml` to `systems/` for 8 + 8 cores, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
 
 ```cmake
-moev_add_firmware_test(layer_speed SYSTEMS 1n 1w 1n1w)
+moev_add_system(8n8w)
+moev_add_firmware_test(layer_speed SYSTEMS 1n 1w 1n1w 8n8w)
 moev_add_firmware_test(router_layout SYSTEMS 1n 1w)
 moev_add_firmware_test(copy_cost SYSTEMS 1n 1w)
-foreach(system IN ITEMS 1n 1w 1n1w)
+foreach(system IN ITEMS 1n 1w 1n1w 8n8w)
   target_link_libraries(layer_speed_${system} PRIVATE MoeV::moe)
 endforeach()
 foreach(system IN ITEMS 1n 1w)
@@ -23,6 +24,8 @@ foreach(system IN ITEMS 1n 1w)
 endforeach()
 set_source_files_properties(router_layout.c PROPERTIES COMPILE_OPTIONS -march=rv64gcv)
 ```
+
+By default, all experts in `layer_speed.c` share one set of weights, 6 MB in all. That is larger than the L3 of the systems with one or two cores. `8n8w` has 8 MB of L3, so it needs `OWN_WEIGHTS=1`, which gives each expert its own weights. `START_APART` sets how far apart harts start ([ADR 0019](../../adr/0019-start-apart.md)).
 
 ## Whole layer, one token
 

@@ -154,7 +154,7 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
                w->depth, x->tokens, out, w->cols, MOEV_FETCH_FIRST_PASS);
 
     blocks_of_hart[hart]++;
-    tasks_of_hart[hart] += block->offset + block->bytes == task->weight_bytes;
+    tasks_of_hart[hart] += moev_block_is_last(block);
 }
 
 /* A schedule of its own: every hart gets the same number of tasks. */

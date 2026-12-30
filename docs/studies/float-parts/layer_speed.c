@@ -1,19 +1,28 @@
-/* Times one layer with the shape of OLMoE's for one token on all harts. All
- * experts share the weights of one, which are larger than L3. */
+/* Times one layer with the shape of OLMoE's for one token on all harts. */
 #include "baremetal.h"
 #include "moev/moe.h"
 #include "moev_platform.h"
 
 #include <stddef.h>
 
+/* 0: all experts share the weights of one, which must be larger than L3.
+ * 1: each expert has its own. They stay zero, because filling them takes long. */
+#ifndef OWN_WEIGHTS
+#define OWN_WEIGHTS 0
+#endif
+#ifndef START_APART
+#define START_APART 10368
+#endif
+
 enum { WIDTH = 2048, HIDDEN = 1024, EXPERTS = 64, CHOSEN = 8, BYTES = WIDTH * HIDDEN };
 
-static int8_t weights[3][BYTES] MOEV_NOINIT;
+static int8_t weights[OWN_WEIGHTS ? EXPERTS : 1][3][BYTES] MOEV_NOINIT;
 static float router[EXPERTS * WIDTH] MOEV_NOINIT;
 static float scales[WIDTH];
 static float x[WIDTH];
 static float y[WIDTH];
 static moev_expert experts[EXPERTS];
+static const moev_schedule schedule = {.start_apart = START_APART};
 static moev_moe layer;
 static moev_moe_pass pass;
 static moev_worker workers[MOEV_NUM_HARTS];
@@ -25,16 +34,17 @@ static void wait_for_all(void *context)
     hart_barrier();
 }
 
-static moev_linear_i8 matrix(uint32_t i, size_t cols, size_t depth)
+static moev_linear_i8 matrix(uint32_t expert, uint32_t i, size_t cols, size_t depth)
 {
-    return (moev_linear_i8){.weights = {.data = weights[i], .cols = cols, .depth = depth},
-                            .scales = scales};
+    return (moev_linear_i8){
+        .weights = {.data = weights[OWN_WEIGHTS ? expert : 0][i], .cols = cols, .depth = depth},
+        .scales = scales};
 }
 
 static void prepare(void)
 {
     uint64_t seed = 1;
-    for (size_t i = 0; i < sizeof weights / 8; i++) {
+    for (size_t i = 0; !OWN_WEIGHTS && i < sizeof weights / 8; i++) {
         seed = seed * 6364136223846793005u + 1442695040888963407u;
         ((uint64_t *) (void *) weights)[i] = (seed >> 7) & 0x3f3f3f3f3f3f3f3f;
     }
@@ -46,9 +56,9 @@ static void prepare(void)
         x[i] = (float) (i * 40503u & 0xff) * 0.01f - 1.28f;
     }
     for (uint32_t e = 0; e < EXPERTS; e++) {
-        experts[e] = (moev_expert){.gate = matrix(0, HIDDEN, WIDTH),
-                                   .up = matrix(1, HIDDEN, WIDTH),
-                                   .down = matrix(2, WIDTH, HIDDEN)};
+        experts[e] = (moev_expert){.gate = matrix(e, 0, HIDDEN, WIDTH),
+                                   .up = matrix(e, 1, HIDDEN, WIDTH),
+                                   .down = matrix(e, 2, WIDTH, HIDDEN)};
     }
     for (uint32_t h = 0; h < MOEV_NUM_HARTS; h++) {
         workers[h] = hart_worker(h);
@@ -63,7 +73,7 @@ static void prepare(void)
                            .x = x,
                            .y = y,
                            .tokens = 1,
-                           .schedule = &moev_default_schedule,
+                           .schedule = &schedule,
                            .workers = workers,
                            .num_workers = MOEV_NUM_HARTS,
                            .barrier = wait_for_all,

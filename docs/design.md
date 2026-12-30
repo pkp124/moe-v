@@ -33,7 +33,7 @@ The system description holds hardware only. Scheduling choices sit in the schedu
 | Worker | One thread pinned to one core | Never changes core |
 | Panel tensor | Weights stored in panels of 64 columns | The layout never names a VLEN |
 | Kernel | One name, with a variant per core class | Same inputs give the same output bits |
-| Schedule | Order of tasks, allowed cores, block size, blocks fetched ahead | Changes speed, never results |
+| Schedule | Order of tasks, allowed cores, block size, where cores start, blocks fetched ahead | Changes speed, never results |
 | Task | One panel of an expert's weights, applied to all its tokens | No vector register survives past its end |
 
 ## Running one MoE layer
@@ -115,7 +115,7 @@ flowchart TB
     tcm --- dram
 ```
 
-The runtime is told how much fast memory each core has: its scratchpad or half of its L1, taken from the generated header. It cuts each task into blocks that fit there: one block in L1, or two in a scratchpad, where the next one is fetched ahead. All tokens of the task go through one block before the next one starts, so only the first tokens wait for the weights. See [ADR 0017](adr/0017-blocks-fit-l1.md). Copying into scratchpads is not built yet, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
+The runtime is told how much fast memory each core has: its scratchpad or half of its L1, taken from the generated header. It cuts each task into blocks that fit there: one block in L1, or two in a scratchpad, where the next one is fetched ahead. All tokens of the task go through one block before the next one starts, so only the first tokens wait for the weights. See [ADR 0017](adr/0017-blocks-fit-l1.md). Each core starts at another place in its panels, so that cores rarely read the same DRAM bank at the same time. See [ADR 0019](adr/0019-start-apart.md). Copying into scratchpads is not built yet, so the firmware only counts caches. Expert code never mentions them. See [ADR 0009](adr/0009-memory-levels.md).
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 

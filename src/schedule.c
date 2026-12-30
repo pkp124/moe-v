@@ -20,7 +20,7 @@ struct moev_run_state {
     atomic_uint *progress;   /* per task: CLAIMED and STARTED */
 };
 
-const moev_schedule moev_default_schedule = {.blocks_ahead = 0, .order = MOEV_ORDER_MIXED};
+const moev_schedule moev_default_schedule = {.start_apart = 10368, .order = MOEV_ORDER_MIXED};
 
 static bool may_run(const moev_run *run, const moev_task *task, uint32_t hart)
 {
@@ -256,9 +256,12 @@ static void end_task(const moev_run *run, const moev_task *task)
     }
 }
 
-static bool is_last(const moev_block *block)
+/* Where a hart starts in the weights of a task. */
+static size_t start_offset(const moev_run *run, const moev_task *task, uint32_t hart)
 {
-    return block->offset + block->bytes == block->task->weight_bytes;
+    size_t cuts = task->cut_bytes ? task->weight_bytes / task->cut_bytes : 0;
+    size_t apart = cuts ? run->schedule->start_apart % task->weight_bytes : 0;
+    return cuts ? hart * apart / task->cut_bytes % cuts * task->cut_bytes : 0;
 }
 
 /* Moves on to the next block, and claims a task if the last one has no blocks
@@ -267,9 +270,9 @@ static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
 {
     const moev_schedule *schedule = run->schedule;
     const moev_task *task = block->task;
-    size_t offset = 0;
-    if (task && !is_last(block)) {
-        offset = block->offset + block->bytes;
+    size_t done = 0;
+    if (task && !moev_block_is_last(block)) {
+        done = block->done + block->bytes;
     } else {
         moev_next_task_fn next = schedule->next_task ? schedule->next_task : moev_next_shared;
         task = next(run, schedule->state, hart);
@@ -277,12 +280,19 @@ static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
             return false;
         }
     }
-    size_t left = task->weight_bytes - offset;
-    size_t size = block_size(task, left, block_limit(run, hart));
-    if (size == 0) {
-        size = left; /* next_task gave the task to a hart that it does not fit on */
+    /* From the start to the end of the weights, then the part before the start. */
+    size_t start = start_offset(run, task, hart);
+    size_t end = task->weight_bytes;
+    size_t offset = start + done;
+    if (offset >= end) {
+        offset -= end;
+        end = start;
     }
-    *block = (moev_block){.task = task, .offset = offset, .bytes = size};
+    size_t size = block_size(task, end - offset, block_limit(run, hart));
+    if (size == 0) {
+        size = end - offset; /* next_task gave the task to a hart that it does not fit on */
+    }
+    *block = (moev_block){.task = task, .offset = offset, .bytes = size, .done = done};
     return true;
 }
 
@@ -316,12 +326,12 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
         }
 
         const moev_block *block = &blocks[first];
-        if (block->offset == 0) {
+        if (block->done == 0) {
             runs = start_task(run, block->task, hart);
         }
         if (runs) {
             run->run_block(block, hart, run->context);
-            if (is_last(block)) {
+            if (moev_block_is_last(block)) {
                 end_task(run, block->task);
             }
         }

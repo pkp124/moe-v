@@ -48,10 +48,10 @@ static void record_block(const moev_block *block, uint32_t hart, void *context)
 {
     const moev_task *task = block->task;
     (void) context;
-    CHECK(block->offset == done[task - tasks], "task %td: a block at %zu instead of %zu",
-          task - tasks, block->offset, done[task - tasks]);
+    CHECK(block->done == done[task - tasks], "task %td: %zu bytes done instead of %zu",
+          task - tasks, block->done, done[task - tasks]);
     done[task - tasks] += block->bytes;
-    if (block->offset + block->bytes < task->weight_bytes) {
+    if (!moev_block_is_last(block)) {
         sched_yield();
         return;
     }
@@ -156,11 +156,12 @@ static void test_exactly_once(void)
         {1, 1, 1, 1, 1}, {1, 2, 3, 1, 2}, {1, 6, 5, 3, 7}, {8, 6, 9, 3, 15}};
 
     for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
-        for (uint32_t i = 0; i < 3 * 4 * 2 * 2; i++) {
+        for (uint32_t i = 0; i < 3 * 4 * 2 * 2 * 2; i++) {
             moev_schedule schedule = {
                 .order = (enum moev_order)(i % 3),
                 .blocks_ahead = i / 3 % 4,
-                .block_bytes = i / 24 ? 3 * CUT : 0,
+                .block_bytes = i / 24 % 2 ? 3 * CUT : 0,
+                .start_apart = i / 48 ? 5 * CUT + 1 : 0,
                 .expert_harts = i / 12 % 2 ? masks[harts - 1] : NULL,
             };
             allowed = schedule.expert_harts;
@@ -459,6 +460,63 @@ static void test_cuts(void)
     }
 }
 
+/* The blocks of one task on one hart that starts elsewhere, as "offset+bytes". */
+static void log_place(const moev_block *block, uint32_t hart, void *context)
+{
+    size_t *total = context;
+    char text[48];
+    (void) hart;
+    CHECK(block->done == *total, "%zu bytes done instead of %zu", block->done, *total);
+    *total += block->bytes;
+    snprintf(text, sizeof text, "%zu+%zu ", block->offset, block->bytes);
+    strcat(events, text);
+}
+
+static void test_starts(void)
+{
+    static const struct {
+        size_t start_apart, weight_bytes, cut_bytes;
+        uint32_t hart;
+        const char *expected;
+    } cases[] = {
+        {64, 640, 64, 0, "0+256 256+192 448+192 "},
+        {64, 640, 64, 1, "64+192 256+192 448+192 0+64 "},
+        {64, 640, 64, 9, "576+64 0+192 192+192 384+192 "},
+        {64, 640, 64, 10, "0+256 256+192 448+192 "}, /* once around */
+        {64, 640, 64, 63, "192+256 448+192 0+192 "},
+        {100, 640, 64, 1, "64+192 256+192 448+192 0+64 "}, /* rounded down */
+        {100, 640, 64, 2, "192+256 448+192 0+192 "},
+        {640, 640, 64, 3, "0+256 256+192 448+192 "},
+        {SIZE_MAX, 640, 64, 1, NULL},
+        {64, 600, 64, 1, "64+192 256+192 448+152 0+64 "}, /* an odd end */
+        {64, 600, 64, 9, "0+256 256+192 448+152 "},       /* no start in the odd end */
+        {64, 200, 0, 1, "0+200 "},                        /* can't be cut */
+        {64, 40, 64, 1, "0+40 "},                         /* smaller than a cut */
+        {64, 0, 64, 1, "0+0 "},
+    };
+    static moev_worker workers[MOEV_MAX_WORKERS];
+    for (uint32_t h = 0; h < MOEV_MAX_WORKERS; h++) {
+        workers[h] = (moev_worker){.fast_bytes = 256};
+    }
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        moev_task task = {.weight_bytes = cases[i].weight_bytes, .cut_bytes = cases[i].cut_bytes};
+        moev_schedule schedule = {.start_apart = cases[i].start_apart};
+        size_t total = 0;
+        moev_run run = make_run(&schedule, workers, MOEV_MAX_WORKERS);
+        run.tasks = &task;
+        run.num_tasks = 1;
+        run.run_block = log_place;
+        run.context = &total;
+        CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+        events[0] = '\0';
+        moev_run_worker(&run, cases[i].hart);
+        CHECK(!cases[i].expected || strcmp(events, cases[i].expected) == 0, "case %zu: %s", i,
+              events);
+        CHECK(total == cases[i].weight_bytes, "case %zu: %zu bytes", i, total);
+        CHECK(moev_run_finish(&run) == MOEV_OK, "finish");
+    }
+}
+
 static void test_order(void)
 {
     /* Work for each task. The last two are down tasks. */
@@ -575,6 +633,7 @@ int main(int argc, char **argv)
     test_order();
     test_claims_ahead();
     test_cuts();
+    test_starts();
     test_refusals();
     test_no_tasks();
     test_exactly_once();
