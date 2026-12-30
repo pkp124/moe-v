@@ -43,7 +43,7 @@ Weights read for each generated token:
 | **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 6.6 and 6.7 | About 7.2 GB |
 | Float | 17 M and 10 M | 8.2 and 8.8 | About 8.4 GB |
 
-These are calculated from measured speeds. QEMU's speed varied by up to 50% between runs, so its difference is not certain, but the one in cycles is large. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
+These are calculated from measured speeds. QEMU's speed varied by up to 50% between runs, so its difference is not certain, but the one in cycles is large. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but by little: see the consequences.
 
 **Rounding in the rest: normalization, rotation, attention scores, softmax**
 
@@ -92,11 +92,11 @@ These are calculated from measured speeds. QEMU's speed varied by up to 50% betw
 - Attention needs one new vector function, or none: the router's sum gets a distance between rows as an argument.
 - Computing several prompt tokens at once needs no mask. Each token only reads as many positions as came before it, and itself.
 - The sums of squares in normalization are added in order, by scalar code. That is about 8,000 values per layer and token.
-- **Main risk:** int8 may lose too much accuracy. Models with this kind of feed-forward layer have a few tokens with very large values. [A study](https://arxiv.org/pdf/2405.14428) found that one scale for all tokens suffers from them, but that one scale for each token, as here, loses almost nothing. It did not test OLMoE. Issue 10 compares the int8 model with the published one before attention is written. If it chooses clearly other tokens, this record is opened again.
-- The reference run and MoeV round differently in float. So the reference also stores by how much each best score wins, and only prompts where that is clearly more than rounding are used.
+- **Accuracy:** int8 could have lost too much. Models with this kind of feed-forward layer have a few tokens with very large values. [A study](https://arxiv.org/pdf/2405.14428) found that one scale for all tokens suffers from them, but that one scale for each token, as here, loses almost nothing. For OLMoE, the int8 model chooses the same next token as the published one in 93% of the cases, and its loss goes from 2.44 to 2.47 ([study](../studies/int8-accuracy/README.md)).
+- The reference run and MoeV round differently in float. Through the int8 steps this changes scores by more than expected, so MoeV has to make the same choice wherever the reference wins clearly, and in at least 120 of all 128 cases ([study](../studies/int8-accuracy/README.md#the-reference-run)).
 - 32 prompt tokens and 32 generated ones take about 7 to 10 minutes on QEMU with one thread.
 - The full model needs a 7.2 GB file, so CI runs a small random model through the same code.
 
 ## Evidence
 
-[studies/olmoe-parts](../studies/olmoe-parts/README.md). The structure follows [the model's code in transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/olmoe/modular_olmoe.py).
+[studies/olmoe-parts](../studies/olmoe-parts/README.md) and [studies/int8-accuracy](../studies/int8-accuracy/README.md). The structure follows [the model's code in transformers](https://github.com/huggingface/transformers/blob/main/src/transformers/models/olmoe/modular_olmoe.py).

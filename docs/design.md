@@ -96,7 +96,7 @@ flowchart LR
     d <--> c[("Keys and values of<br/>earlier tokens")]
 ```
 
-The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md).
+The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
 
 ## Weight layout
 
@@ -147,7 +147,7 @@ flowchart LR
 | 1 | Kernel output matches scalar code exactly on QEMU and gem5, including odd sizes |
 | 2 | The synthetic model gives the same bits with one core, one class and both classes |
 | 3 | The shared list beats an equal split and stays within 15% of the ideal time, with 128 tokens and weights fetched by the kernels |
-| 4 | Next-token choices match a reference run of the same quantized model |
+| 4 | Next-token choices match a reference run of the same quantized model wherever it wins clearly, and in at least 120 of 128 cases ([why](studies/int8-accuracy/README.md#the-reference-run)) |
 
 Steps 1 and 2 pass. Step 3 passes in part: the shared list takes 47% less time than an equal split with 128 tokens, but 1.38 times the ideal time. The time is lost inside the tasks, not by the schedule ([ADR 0013](adr/0013-scheduling.md#comparison-on-gem5)). The synthetic model in `tests/synthetic_model.c` processes a prompt of 12 tokens and then generates 5, one at a time. It gives the same bits on six gem5 systems, from one core to two of each VLEN, and on x86 and QEMU.
 
@@ -155,4 +155,4 @@ Steps 1 and 2 pass. Step 3 passes in part: the shared list takes 47% less time t
 
 - gem5 cycle counts compare options. They don't predict a real chip.
 - Each layer waits for its slowest task, so tasks must stay small.
-- The scheduling estimates assume a skewed spread of expert popularity. OLMoE's real spread is not measured yet.
+- The scheduling estimates assume a skewed spread of expert popularity. In OLMoE the busiest expert of a layer gets 3.5 times the average, over 8,192 tokens ([study](studies/int8-accuracy/README.md#how-unevenly-experts-are-used)).
