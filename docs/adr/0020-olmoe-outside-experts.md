@@ -92,7 +92,7 @@ These are calculated from measured speeds. QEMU's speed varied by up to 50% betw
 - Attention needs one new vector function, or none: the router's sum gets a distance between rows as an argument.
 - Computing several prompt tokens at once needs no mask. Each token only reads as many positions as came before it, and itself.
 - The sums of squares in normalization are added in order, by scalar code. That is about 8,000 values per layer and token.
-- **Main risk:** one scale for each token may be too coarse where a few values are much larger than the rest, which is [known to happen](https://arxiv.org/pdf/2405.14428) in models with this kind of feed-forward layer. Issue 10 compares the int8 model with the published one before attention is written. If it chooses clearly other tokens, this record is opened again.
+- **Main risk:** int8 may lose too much accuracy. Models with this kind of feed-forward layer have a few tokens with very large values. [A study](https://arxiv.org/pdf/2405.14428) found that one scale for all tokens suffers from them, but that one scale for each token, as here, loses almost nothing. It did not test OLMoE. Issue 10 compares the int8 model with the published one before attention is written. If it chooses clearly other tokens, this record is opened again.
 - The reference run and MoeV round differently in float. So the reference also stores by how much each best score wins, and only prompts where that is clearly more than rounding are used.
 - 32 prompt tokens and 32 generated ones take about 7 to 10 minutes on QEMU with one thread.
 - The full model needs a 7.2 GB file, so CI runs a small random model through the same code.
