@@ -70,3 +70,4 @@ Testing/
 # CMake
 /build/
 CMakeUserPresets.json
+__pycache__/
