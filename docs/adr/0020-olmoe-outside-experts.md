@@ -19,7 +19,7 @@ Inside attention:
 
 ```mermaid
 flowchart LR
-    x["Input"] --> q["q matrix"] --> qn["Normalize"] --> qr["Rotate by<br/>position"] --> s["Scores against all<br/>earlier keys, divided<br/>by the root of 128"]
+    x["Input"] --> q["q matrix"] --> qn["Normalize"] --> qr["Rotate by<br/>position"] --> s["Scores against all<br/>earlier keys, times<br/>1 / sqrt(128)"]
     x --> k["k matrix"] --> kn["Normalize"] --> kr["Rotate by<br/>position"] --> kc[("Keys")] --> s
     x --> v["v matrix"] --> vc[("Values")] --> w
     s --> sm["Softmax"] --> w["Weighted sum<br/>of values"] --> om["o matrix"]
