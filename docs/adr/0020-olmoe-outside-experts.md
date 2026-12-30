@@ -19,7 +19,7 @@ Inside attention:
 
 ```mermaid
 flowchart LR
-    x["Input"] --> q["q matrix"] --> qn["Normalize"] --> qr["Rotate by<br/>position"] --> s["Scores against<br/>all earlier keys"]
+    x["Input"] --> q["q matrix"] --> qn["Normalize"] --> qr["Rotate by<br/>position"] --> s["Scores against all<br/>earlier keys, divided<br/>by the root of 128"]
     x --> k["k matrix"] --> kn["Normalize"] --> kr["Rotate by<br/>position"] --> kc[("Keys")] --> s
     x --> v["v matrix"] --> vc[("Values")] --> w
     s --> sm["Softmax"] --> w["Weighted sum<br/>of values"] --> om["o matrix"]
@@ -40,10 +40,10 @@ Weights read for each generated token:
 
 | Option | Cycles per layer for the attention matrices, from L1, VLEN 256 and 1024 | Seconds per token on QEMU, one thread | All weights |
 | --- | --- | --- | --- |
-| **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 6.6 and 6.7 | 7.2 GB |
-| Float | 13 M and 8.4 M | 8.2 and 8.8 | 8.3 GB |
+| **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 6.6 and 6.7 | About 7.2 GB |
+| Float | 17 M and 10 M | 8.2 and 8.8 | About 8.4 GB |
 
-These are calculated from measured speeds. QEMU's speed varied by up to 40% between runs, so its difference is not certain, but the one in cycles is large. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
+These are calculated from measured speeds. QEMU's speed varied by up to 50% between runs, so its difference is not certain, but the one in cycles is large. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
 
 **Rounding in the rest: normalization, rotation, attention scores, softmax**
 
@@ -81,8 +81,9 @@ These are calculated from measured speeds. QEMU's speed varied by up to 40% betw
 3. **Square roots are allowed** next to `+ - * /`. IEEE 754 defines their result exactly, so they give the same bits on every target. Compilers must use the instruction, not a C library (`-fno-math-errno`).
 4. **The converter computes the sines and cosines** for all 4,096 positions and stores them with the weights (2 MB). They then need no code and can't differ between targets.
 5. **Keys are stored as `[head][input][position]`** and values as `[head][position][input]`. Scores for all earlier positions are then added up at once, one input after the other, as the router does ([ADR 0018](0018-float-parts.md)).
-6. **All cores share the work**: matrix panels through the shared list, and heads through a counter.
-7. **Weights are one flat file in the final layout.** Prompts are stored as token numbers.
+6. **Scores are multiplied by 1 / sqrt(128)** after they are added up and before softmax, where 128 is the number of values in a head. This order is part of the design, because another one gives other bits.
+7. **All cores share the work**: matrix panels through the shared list, and heads through a counter.
+8. **Weights are one flat file in the final layout.** Prompts are stored as token numbers.
 
 **Why:** the matrices hold nearly all of the work, and the int8 path for them is built, fast and exact. The rest is small, so the simplest version that keeps the same bits is enough.
 
@@ -91,7 +92,7 @@ These are calculated from measured speeds. QEMU's speed varied by up to 40% betw
 - Attention needs one new vector function, or none: the router's sum gets a distance between rows as an argument.
 - Computing several prompt tokens at once needs no mask. Each token only reads as many positions as came before it, and itself.
 - The sums of squares in normalization are added in order, by scalar code. That is about 8,000 values per layer and token.
-- **Main risk:** one scale for each token may be too coarse where a few values are much larger than the rest, which is [known to happen](https://arxiv.org/pdf/2405.14428) in models with this kind of feed-forward layer. Issue 10 compares the int8 model with the published one before the kernels are written. If it chooses clearly other tokens, this record is opened again.
+- **Main risk:** one scale for each token may be too coarse where a few values are much larger than the rest, which is [known to happen](https://arxiv.org/pdf/2405.14428) in models with this kind of feed-forward layer. Issue 10 compares the int8 model with the published one before attention is written. If it chooses clearly other tokens, this record is opened again.
 - The reference run and MoeV round differently in float. So the reference also stores by how much each best score wins, and only prompts where that is clearly more than rounding are used.
 - 32 prompt tokens and 32 generated ones take about 7 to 10 minutes on QEMU with one thread.
 - The full model needs a 7.2 GB file, so CI runs a small random model through the same code.

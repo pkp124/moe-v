@@ -14,6 +14,8 @@ Million operations per second, on one thread of a 4-core x86 machine with QEMU 8
 | Add a scaled row of 128 | 52 | 47 | 41 | 46 |
 | Softmax over 256 values | 7.6 | 8.9 | 5.5 | 5.0 |
 
+The program also measures a scalar sum of squares, as in normalization: 81 to 111 million per second.
+
 QEMU's speed says nothing about real hardware.
 
 To repeat it, build the `qemu` preset, and then from the top of the repository:
@@ -33,7 +35,7 @@ With float attention matrices and output layer, 371 million of these run at the 
 Cycles for a layer's attention matrices, 16.8 million weights, with one token and weights in L1:
 
 - **int8:** the experts of a layer have 50.3 million weights and take 10.5 and 4.6 million cycles ([issue 21](https://github.com/pkp124/moe-v/issues/21)). A third of that is 3.5 and 1.5.
-- **Float:** the router takes 0.8 and 0.5 cycles for each weight once it is in L1 ([ADR 0018](../../adr/0018-float-parts.md)), so 13 and 8.4 million.
+- **Float:** the router's sum takes 1.0 and 0.6 cycles for each weight in L1 ([float-parts](../float-parts/README.md)), so 17 and 10 million.
 
 Attention at 256 tokens: 16 layers x 256 positions x 2,048 values, for keys and for values, is 17 million multiplications.
 
