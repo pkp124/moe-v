@@ -1,6 +1,6 @@
 # 0020. OLMoE outside the experts: int8 matrices, float for the rest
 
-**Status:** Proposed, 2026-12-30
+**Status:** Accepted, 2026-12-30
 
 ## Context
 

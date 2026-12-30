@@ -23,4 +23,4 @@ Each record covers one decision. It gives the context, compares the options that
 | [0017](0017-blocks-fit-l1.md) | On caches, cut weight panels into blocks that fit L1 | Accepted |
 | [0018](0018-float-parts.md) | Vector code for the float parts, one version for every VLEN | Accepted |
 | [0019](0019-start-apart.md) | Each core starts at another place in its panel | Accepted |
-| [0020](0020-olmoe-outside-experts.md) | OLMoE outside the experts: int8 matrices, float for the rest | Proposed |
+| [0020](0020-olmoe-outside-experts.md) | OLMoE outside the experts: int8 matrices, float for the rest | Accepted |
