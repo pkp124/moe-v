@@ -24,9 +24,9 @@ The same run counts how many tokens choose each expert. The busiest one of a lay
 
 `tools/olmoe/reference.py` records which tokens the int8 model chooses: 16 after each of 8 prompts, in `tests/olmoe_reference.json`. MoeV has to choose the same ones, but its float parts round differently. That matters more than expected:
 
-- A different rounding moves some int8 values to the next step, that changes the input of the next layer, and so on. After 16 layers it no longer matters how small the first difference was. Random errors of 1e-7 and of 1e-6 change by how much a choice wins by the same amount, about 0.2, and so does computing all tokens at once instead of one by one.
+- A different rounding moves some int8 values to the next step, that changes the input of the next layer, and so on. After 16 layers it no longer matters how small the first difference was. Random errors of 1e-7 and of 1e-6 change by how much a choice wins by the same amount, 0.2 to 0.3, and so does computing all tokens at once instead of one by one.
 - In the recorded runs the largest change is 1.6. A choice counts as **clear** if it wins by twice that, 3.2. That holds for 63 of the 128 choices.
-- Where two scores are close, a correct program can choose the other token. With changes of 0.2 to 0.25, about 3 or 4 of the 128 choices should differ.
+- Where two scores are close, a correct program can choose the other token. With changes of 0.2 to 0.25, about 3 or 4 of the 128 choices should differ, and more than 8 in well under 1% of cases.
 
 So MoeV is given the tokens of the reference, one after the other, and its choice after each is compared. **It passes if all clear choices are the same, and at most 8 of the 128 differ.**
 

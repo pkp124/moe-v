@@ -62,4 +62,4 @@ tools/olmoe/convert.py <folder with the published files> olmoe-int8.moev
 tools/olmoe/convert.py random small.moev    # a small random model, for tests
 ```
 
-The converter reads one matrix at a time, so it needs little memory. It refuses models that MoeV would compute wrongly.
+The converter reads one matrix at a time, so it needs little memory. It refuses models that MoeV would compute wrongly, tensors that don't fit the config, and values that are infinite or not a number.

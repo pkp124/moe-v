@@ -44,6 +44,19 @@ class Reader:
         return steps * scales[:, None], scales[:, None] * 0.501
 
 
+class Altered:
+    """A model with another config or other tensors."""
+
+    def __init__(self, model):
+        self.model, self.config, self.changed = model, model.config, {}
+
+    def names(self):
+        return self.model.names()
+
+    def __getitem__(self, name):
+        return self.changed[name] if name in self.changed else self.model[name]
+
+
 class ConvertTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -63,7 +76,7 @@ class ConvertTest(unittest.TestCase):
         config = self.model.config
         fields = struct.unpack("<8s12If4xQ", self.data[:72])
         self.assertEqual(fields[:3], (b"MOEVOLMO", 1, 64))
-        self.assertEqual(fields[3:13], (96, 80, 2, 6, 8, 2, 200, 64, 0, 0))
+        self.assertEqual(fields[3:13], (96, 80, 2, 6, 8, 2, 200, 64, 3, 0))
         self.assertAlmostEqual(fields[13], config["rms_norm_eps"], places=10)
         self.assertEqual(fields[14], len(self.data))
 
@@ -110,8 +123,6 @@ class ConvertTest(unittest.TestCase):
         steps, scales = convert.to_int8(rows)
         self.assertEqual(steps.tolist(), [[127, 1, -1, 0, -127], [0, 0, 0, 0, 0]])
         self.assertEqual(scales.tolist(), [1, 0])
-        with self.assertRaises(SystemExit):
-            convert.to_int8(np.array([[1, np.nan]], np.float32))
 
     def test_refuses_other_models(self):
         changes = {
@@ -122,10 +133,54 @@ class ConvertTest(unittest.TestCase):
             "rope_scaling": {"type": "linear"},
             "model_type": "mixtral",
             "hidden_size": 90,
+            "head_dim": 8,
+            "rope_parameters": {"rope_type": "linear", "rope_theta": 10000.0},
+            "num_experts_per_tok": 0,
+            "eos_token_id": [1, 2],
         }
         for name, value in changes.items():
             with self.subTest(name), self.assertRaises(SystemExit):
                 convert.check(self.model.config | {name: value})
+
+    def refuses(self, model, message):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bad.moev"
+            with self.assertRaisesRegex(SystemExit, message):
+                convert.write(model, path)
+            self.assertFalse(path.exists())
+
+    def test_refuses_sizes_that_do_not_fit(self):
+        changes = {
+            "hidden_size": 192,
+            "intermediate_size": 64,
+            "vocab_size": 100,
+            "num_hidden_layers": 1,
+            "num_experts": 4,
+        }
+        for name, value in changes.items():
+            with self.subTest(name):
+                model = Altered(self.model)
+                model.config = self.model.config | {name: value}
+                self.refuses(model, "config")
+        model = Altered(self.model)
+        model.config = self.model.config | {"num_hidden_layers": 3}
+        self.refuses(model, "has no model.layers.2")
+        model.config = self.model.config | {"num_experts_per_tok": 9}
+        self.refuses(model, "num_experts_per_tok")
+
+    def test_refuses_values_that_are_not_numbers(self):
+        for name in (
+            "model.embed_tokens.weight",
+            "model.layers.1.mlp.gate.weight",
+            "model.layers.0.self_attn.q_norm.weight",
+            "model.layers.1.mlp.experts.7.down_proj.weight",
+        ):
+            for value in (np.nan, np.inf):
+                with self.subTest(name, value=value):
+                    model = Altered(self.model)
+                    model.changed = {name: self.model[name].copy()}
+                    model.changed[name].flat[-1] = value
+                    self.refuses(model, "not a number")
 
     def test_reference_is_for_this_model(self):
         """The recorded tokens of the small model belong to the file made here."""

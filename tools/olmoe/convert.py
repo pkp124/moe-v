@@ -32,6 +32,9 @@ class Published:
         index = json.loads((self.folder / "model.safetensors.index.json").read_text())
         self.file_of = index["weight_map"]
 
+    def names(self):
+        return self.file_of
+
     def __getitem__(self, name):
         with self.open(self.folder / self.file_of[name], "np") as f:
             return f.get_tensor(name)
@@ -56,8 +59,20 @@ class Random:
             "max_position_embeddings": 64,
             "rms_norm_eps": 1e-5,
             "rope_theta": 10000.0,
-            "eos_token_id": 0,
+            "eos_token_id": 3,
         }
+
+    def names(self):
+        yield from ("model.embed_tokens.weight", "model.norm.weight", "lm_head.weight")
+        for number in range(self.config["num_hidden_layers"]):
+            layer = f"model.layers.{number}."
+            for name in ("input_layernorm", "post_attention_layernorm", "mlp.gate"):
+                yield f"{layer}{name}.weight"
+            for name in ("q_proj", "k_proj", "v_proj", "o_proj", "q_norm", "k_norm"):
+                yield f"{layer}self_attn.{name}.weight"
+            for expert in range(self.config["num_experts"]):
+                for name in ("gate_proj", "up_proj", "down_proj"):
+                    yield f"{layer}mlp.experts.{expert}.{name}.weight"
 
     def __getitem__(self, name):
         width, hidden = self.config["hidden_size"], self.config["intermediate_size"]
@@ -83,11 +98,12 @@ class Random:
 
 def check(config):
     """Refuses models that MoeV would compute wrongly."""
-    heads = config["num_attention_heads"]
+    width, heads = config["hidden_size"], config["num_attention_heads"]
     wanted = {
         "model_type": "olmoe",
         "hidden_act": "silu",
         "num_key_value_heads": heads,
+        "head_dim": width // heads,
         "clip_qkv": None,
         "rope_scaling": None,
         "norm_topk_prob": False,
@@ -97,16 +113,47 @@ def check(config):
     for name, value in wanted.items():
         if config.get(name, value) != value:
             raise SystemExit(f"{name} is {config[name]}, but MoeV only supports {value}")
-    if config["hidden_size"] % (2 * heads):
+    rotation = config.get("rope_parameters") or {}
+    if rotation.get("rope_type", "default") != "default":
+        raise SystemExit("MoeV doesn't support scaled rotation")
+    if rotation.get("rope_theta", config["rope_theta"]) != config["rope_theta"]:
+        raise SystemExit("the config has two values of rope_theta")
+    if width % (2 * heads):
         raise SystemExit("hidden_size must be a multiple of twice the number of heads")
+    if not 1 <= config["num_experts_per_tok"] <= config["num_experts"]:
+        raise SystemExit("num_experts_per_tok must be from 1 to num_experts")
+    if type(config["eos_token_id"]) is not int or not 0 <= config["eos_token_id"] < 2**32:
+        raise SystemExit("eos_token_id must be one token")
+
+
+class Checked:
+    """The tensors of a model, each checked against the sizes in the config."""
+
+    def __init__(self, model):
+        self.model = model
+        self.left = set(model.names())
+
+    def __call__(self, name, *shape):
+        name += ".weight"
+        if name not in self.left:
+            raise SystemExit(f"the model has no {name}")
+        self.left.remove(name)
+        tensor = self.model[name]
+        if tensor.shape != shape:
+            raise SystemExit(f"{name} is {tensor.shape}, but the config says {shape}")
+        if not np.isfinite(tensor).all():
+            raise SystemExit(f"{name} has a value that is infinite or not a number")
+        return tensor
+
+    def finish(self):
+        if self.left:
+            raise SystemExit(f"the config leaves out {len(self.left)} tensors: {min(self.left)}")
 
 
 def to_int8(weights):
     """Rounds each output to -127..127, half away from zero. Returns the scales too."""
     weights = weights.astype(np.float32)
     largest = np.abs(weights).max(axis=1)
-    if not np.isfinite(largest).all():
-        raise SystemExit("a weight is infinite or not a number")
     scales = largest / np.float32(127)
     steps = weights / np.where(scales > 0, scales, np.float32(1))[:, None]
     steps = np.trunc(steps + np.copysign(np.float32(0.5), steps))
@@ -132,29 +179,37 @@ def rotation_tables(positions, head_width, theta):
 def arrays(model):
     """Every array of the file, in order."""
     config = model.config
-    matrix_names = ("gate_proj", "up_proj", "down_proj")
+    width, hidden = config["hidden_size"], config["intermediate_size"]
+    words, experts = config["vocab_size"], config["num_experts"]
+    read = Checked(model)
 
-    def matrix(name):
-        weights, scales = to_int8(model[name + ".weight"])
+    def matrix(name, outputs, inputs):
+        weights, scales = to_int8(read(name, outputs, inputs))
         return scales, to_panels(weights)
 
-    yield model["model.embed_tokens.weight"]
-    head_width = config["hidden_size"] // config["num_attention_heads"]
-    yield from rotation_tables(config["max_position_embeddings"], head_width, config["rope_theta"])
+    yield read("model.embed_tokens", words, width)
+    yield from rotation_tables(
+        config["max_position_embeddings"],
+        width // config["num_attention_heads"],
+        config["rope_theta"],
+    )
     for number in range(config["num_hidden_layers"]):
         layer = f"model.layers.{number}."
-        yield model[layer + "input_layernorm.weight"]
+        yield read(layer + "input_layernorm", width)
         for name in ("q", "k", "v", "o"):
-            yield from matrix(f"{layer}self_attn.{name}_proj")
-        yield model[layer + "self_attn.q_norm.weight"]
-        yield model[layer + "self_attn.k_norm.weight"]
-        yield model[layer + "post_attention_layernorm.weight"]
-        yield model[layer + "mlp.gate.weight"].T  # [input][expert], see ADR 0018
-        for expert in range(config["num_experts"]):
-            for name in matrix_names:
-                yield from matrix(f"{layer}mlp.experts.{expert}.{name}")
-    yield model["model.norm.weight"]
-    yield from matrix("lm_head")
+            yield from matrix(f"{layer}self_attn.{name}_proj", width, width)
+        yield read(layer + "self_attn.q_norm", width)
+        yield read(layer + "self_attn.k_norm", width)
+        yield read(layer + "post_attention_layernorm", width)
+        yield read(layer + "mlp.gate", experts, width).T  # [input][expert], see ADR 0018
+        for expert in range(experts):
+            prefix = f"{layer}mlp.experts.{expert}."
+            yield from matrix(prefix + "gate_proj", hidden, width)
+            yield from matrix(prefix + "up_proj", hidden, width)
+            yield from matrix(prefix + "down_proj", width, hidden)
+    yield read("model.norm", width)
+    yield from matrix("lm_head", words, width)
+    read.finish()
 
 
 def header(config, file_bytes):
