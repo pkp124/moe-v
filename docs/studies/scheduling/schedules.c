@@ -28,7 +28,7 @@ enum {
 #ifndef SEED
 #define SEED 1
 #endif
-#ifndef SMALL /* 1: a small layer with real weights, to compare results */
+#ifndef SMALL /* 1: a small layer with real weights, to compare results. Use few tokens */
 #define SMALL 0
 #endif
 

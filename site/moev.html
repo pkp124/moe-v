@@ -204,10 +204,10 @@ memory:
 <tr><td>Prefetching weights inside the kernels</td><td>Built. On gem5, a test with one token on two cores went from 1.19 to 0.36 million cycles, compared with fetching one block ahead</td></tr>
 <tr><td>Cutting panels that don't fit in a core's fast memory</td><td>Built. Blocks fill half of L1. On gem5, one narrow and one wide core take 18% less time with 32 tokens (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0017-blocks-fit-l1.md">ADR 0017</a>)</td></tr>
 <tr><td>Vector code for the router, SiLU and other float parts</td><td>Built. On gem5, one token through a layer of OLMoE's size takes 19% to 30% less time (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0018-float-parts.md">ADR 0018</a>)</td></tr>
-<tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/9">issue 9</a></td></tr>
+<tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Done on gem5. The shared list takes 47% less time than an equal split with 128 tokens (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0013-scheduling.md#comparison-on-gem5">ADR 0013</a>)</td></tr>
 <tr><td>Scratchpads filled by a DMA engine</td><td>Designed, not built, <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0011-dma.md">ADR 0011</a></td></tr>
 <tr><td>OLMoE-1B-7B with its real weights, including attention</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/10">issue 10</a> and <a href="https://github.com/pkp124/moe-v/issues/24">issue 24</a></td></tr>
-<tr><td>A language for schedules</td><td>An idea, waits for the comparison, <a href="https://github.com/pkp124/moe-v/issues/16">issue 16</a></td></tr>
+<tr><td>A language for schedules</td><td>An idea, <a href="https://github.com/pkp124/moe-v/issues/16">issue 16</a></td></tr>
 </tbody></table></div>
 
 <p>Two simulators do different jobs. <b>QEMU</b> is fast and shows that results are right, but says nothing about speed. <b>gem5</b> models caches and memory, so it can compare options, but it doesn't predict a real chip.</p>

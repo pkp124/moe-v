@@ -11,8 +11,10 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
 | `block_size.c` | Bare-metal program that runs tasks cut into blocks of several sizes |
 | `start_apart.c` | Bare-metal program that runs tasks with the harts starting apart, or with space between panels |
+| `schedules.c` | Bare-metal program that runs a whole layer of OLMoE's size with one of seven schedules |
+| `ideal_time.py` | The best possible times for the runs of `schedules.c` |
 | `dram_speed.c` | Bare-metal program that measures the DRAM bandwidth that all cores reach together |
-| `8n8w.yaml` | The 16-core system for `claim_cost.c` |
+| `8n8w.yaml` | The 16-core system |
 | `results-gem5.txt` | Output of the C programs on gem5 26.0 |
 
 To run the C programs, copy them to `firmware/` and `8n8w.yaml` to `systems/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
@@ -25,9 +27,15 @@ moev_add_firmware_test(fetch_ahead SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(dram_speed SYSTEMS 1n 1n1w 8n8w)
 moev_add_firmware_test(block_size SYSTEMS 1n 1w 1n1w 8n8w)
 moev_add_firmware_test(start_apart SYSTEMS 1n1w 2n2w 8n8w)
+moev_add_firmware_test(schedules SYSTEMS 1n1w 8n8w)
+foreach(system IN ITEMS 1n1w 8n8w)
+  target_link_libraries(schedules_${system} PRIVATE MoeV::moe)
+endforeach()
 ```
 
 `fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. `start_apart.c` has its settings at the top as well, and runs one case at a time. The whole layer on 8 + 8 cores is `layer_speed.c` in [float-parts](../float-parts/README.md), built with `OWN_WEIGHTS=1`. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
+
+`schedules.c` has its settings at the top. On 8 + 8 cores, gem5 needs 4 minutes for one token, half an hour for 32 and one to two hours for 128, so raise CTest's limit of 15 minutes with `set_tests_properties`. Each build leaves an object file of 400 MB. With `SMALL=1` the layer is small and has real weights, and every schedule must print the same checksum.
 
 ## What the model assumes
 
@@ -43,6 +51,8 @@ moev_add_firmware_test(start_apart SYSTEMS 1n1w 2n2w 8n8w)
 
 ## Limits
 
+- The model leaves out inputs, results and float parts, so its times are too close to the ideal: 1.15 for the shared list with 128 tokens, against 1.42 on gem5.
+- `schedules.c` gives experts the same skew as the model, with one or two random draws. For "same number of experts", experts are dealt out by number, starting with the narrow cores.
 - For kernels that prefetch, the model spreads the DRAM reads over the whole task, but a kernel reads DRAM only in its first pass. It is therefore too optimistic when many cores run a few tokens: 0.58 million cycles for the 8-token case of `fetch_ahead.c` on 8 + 8 cores, against 0.81 on gem5 with space between panels.
 - In `claim_cost.c`, no owner uses its queue while others steal from it, so real stealing costs more than shown.
 - gem5's MinorCPU and cache model are not a real chip. Use the numbers to compare options only.

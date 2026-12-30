@@ -6,8 +6,9 @@ each VLEN has its own kernel.
 
 **Status:** a small model of two MoE layers runs on QEMU and gem5. It gives the same
 bits on one core, on cores with one VLEN and on cores with both. Its weights are
-random, and it has no attention. Comparing schedules on more cores comes next. The
-design and its reasons are in [docs/design.md](docs/design.md).
+random, and it has no attention. On 16 simulated cores, sharing tasks through one list
+takes about half the time of an equal split. The design and its reasons are in
+[docs/design.md](docs/design.md).
 
 New to mixture of experts? Start with the [guide](https://pkp124.github.io/moe-v/),
 which explains transformers, MoE and this project with diagrams and animations.

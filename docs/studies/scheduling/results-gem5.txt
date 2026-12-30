@@ -294,3 +294,60 @@ layer_speed.c, with weights of its own for each expert
    1n1w:                    starts 0 apart: 9587457   10368 apart: 9679205
    8n8w:                    starts 0 apart: 8590444   10368 apart: 5605192
 layer_speed.c, with shared weights: 1n: 19579312   1w: 15925668   1n1w: 9218776
+
+schedules.c: one layer of OLMoE's size, weights in DRAM. Million cycles, and in brackets the time compared with ideal_time.py.
+"tasks" is from the first task to the last, "layer" is everything except making the plans of the schedules that have one.
+"narrow" and "wide" are when the last core of that kind has no task left, "tasks n/w" how many tasks each kind ran.
+cores tokens draw  schedule                     tasks         layer         routing list  adding plan  idle   taking tasks         narrow wide   tasks n/w
+8 + 8     1   1    shared list, mixed            4.58 (1.02)   4.93 (1.10)   0.08   0.17  0.09   0.00   0.2%  0.10%, 134 cycles    4.58   4.58  256/256
+8 + 8     1   1    shared list, largest first    4.64 (1.03)   4.98 (1.11)   0.08   0.16  0.09   0.00   0.3%  0.11%, 156 cycles    4.64   4.62  256/256
+8 + 8     1   1    same number of experts        7.67 (1.71)   8.03 (1.79)   0.08   0.16  0.10   0.06  50.0%  0.10%, 229 cycles    7.67   0.00  512/0
+8 + 8     1   1    same work                     4.58 (1.02)   4.93 (1.10)   0.08   0.16  0.09   0.14   0.1%  0.15%, 213 cycles    4.58   4.58  256/256
+8 + 8     1   1    planned split                 5.75 (1.28)   6.09 (1.36)   0.08   0.16  0.09   0.34  13.7%  0.12%, 212 cycles    4.17   5.75  160/352
+8 + 8     1   1    own list, then help           4.63 (1.03)   4.98 (1.11)   0.08   0.16  0.09   0.34   0.2%  0.29%, 407 cycles    4.63   4.63  256/256
+8 + 8     1   1    two ends                      4.61 (1.03)   4.96 (1.10)   0.08   0.16  0.09   0.03   0.1%  0.27%, 380 cycles    4.61   4.60  256/256
+8 + 8    32   1    shared list, mixed           36.72 (1.11)  38.96 (1.18)   0.31   1.42  0.46   0.00   0.1%  0.11%, 165 cycles   36.72  36.68  1804/1972
+8 + 8    32   1    shared list, largest first   38.29 (1.16)  40.43 (1.22)   0.31   1.31  0.47   0.00   0.0%  0.10%, 165 cycles   38.29  38.29  1785/1991
+8 + 8    32   1    same number of experts       60.21 (1.82)  62.34 (1.88)   0.31   1.31  0.45   0.54  43.0%  0.10%, 252 cycles   60.21  33.05  2048/1728
+8 + 8    32   1    same work                    46.14 (1.39)  48.27 (1.46)   0.31   1.31  0.45   1.17  17.5%  0.15%, 296 cycles   46.14  36.24  1888/1888
+8 + 8    32   1    planned split                47.90 (1.45)  50.03 (1.51)   0.31   1.31  0.46   2.62  15.4%  0.14%, 284 cycles   35.19  47.90  1152/2624
+8 + 8    32   1    own list, then help          37.58 (1.13)  39.71 (1.20)   0.31   1.31  0.46   2.62   0.1%  0.27%, 423 cycles   37.58  37.57  1820/1956
+8 + 8    32   1    two ends                     36.36 (1.10)  38.50 (1.16)   0.31   1.31  0.46   0.36   0.1%  0.26%, 404 cycles   36.36  36.33  1993/1783
+8 + 8    32   2    shared list, mixed           36.27 (1.11)  38.48 (1.18)   0.31   1.39  0.46   0.00   0.1%  0.11%, 168 cycles   36.27  36.23  1758/1954
+8 + 8    32   2    shared list, largest first   37.61 (1.15)  39.73 (1.22)   0.31   1.29  0.47   0.00   0.1%  0.10%, 159 cycles   37.61  37.56  1739/1973
+8 + 8   128   1    shared list, mixed           70.93 (1.42)  75.66 (1.51)   1.22   1.57  1.88   0.00   0.1%  0.04%, 116 cycles   70.93  70.88  1375/2721
+8 + 8   128   1    shared list, largest first   74.33 (1.48)  78.99 (1.58)   1.22   1.46  1.91   0.00   0.0%  0.04%, 128 cycles   74.31  74.33  1558/2538
+8 + 8   128   1    same work                   134.57 (2.69) 139.21 (2.78)   1.22   1.46  1.89   1.27  22.7%  0.04%, 221 cycles  134.57 100.21  2048/2048
+8 + 8   128   1    planned split                94.70 (1.89)  99.33 (1.98)   1.22   1.46  1.89   2.84  22.0%  0.06%, 222 cycles   68.95  94.70  1248/2848
+8 + 8   128   1    own list, then help          73.31 (1.46)  77.91 (1.55)   1.22   1.45  1.87   2.84   0.1%  0.11%, 316 cycles   73.31  73.22  1495/2601
+8 + 8   128   1    two ends                     68.86 (1.37)  73.50 (1.47)   1.22   1.45  1.91   0.39   0.1%  0.10%, 277 cycles   68.86  68.82  2455/1641
+4 + 4     1   1    shared list, mixed            4.77 (1.06)   5.13 (1.14)   0.08   0.16  0.10   0.00   0.2%  0.18%, 131 cycles    4.77   4.77  256/256
+2 + 2     1   1    shared list, mixed            5.36 (1.19)   5.74 (1.28)   0.08   0.16  0.12   0.00   0.1%  0.28%, 115 cycles    5.36   5.35  247/265
+1 + 1     1   1    shared list, mixed            9.11 (1.67)   9.49 (1.74)   0.08   0.16  0.13   0.00   0.1%  0.31%, 110 cycles    9.11   9.10  237/275
+"same number of experts" with 128 tokens was stopped after two hours: one narrow core gets experts with 142 of the
+1024 expert choices, which by calculation takes about 200 million cycles.
+
+Making the list was slower before: 0.83 of 5.61 million cycles for the layer with 1 token on 8 + 8 cores.
+
+ideal_time.py, million cycles
+cores	tokens	seed	busiest / mean	compute	DRAM	ideal
+8 + 8	1	1	8.0	0.68	4.49	4.49
+8 + 8	32	1	6.5	12.53	33.14	33.14
+8 + 8	32	2	6.2	12.53	32.58	32.58
+8 + 8	128	1	5.4	50.11	35.95	50.11
+8 + 8	128	2	5.9	50.11	35.95	50.11
+4 + 4	1	1	8.0	1.36	4.49	4.49
+2 + 2	1	1	8.0	2.72	4.49	4.49
+2 + 2	128	1	5.4	200.45	35.95	200.45
+1 + 1	1	1	8.0	5.44	4.49	5.44
+
+Where the time goes in the tasks of the shared list in mixed order, 128 tokens on 8 + 8 cores. From a copy of moe.c
+with timers, which is not kept. Million cycles for all 8 cores of a kind together. The run took 71.2 million cycles.
+"first" is the first pass over a block, with weights from DRAM, and "later" are passes with weights in L1.
+                                                                   narrow   wide
+   kernel, first: cycles (million multiply-adds)                   243.1 (1032)   234.7 (2001)
+   kernel, later: cycles (million multiply-adds)                   247.0 (1096)   247.0 (2314)
+   copying inputs                                                   28.0           39.7
+   setting sums to zero                                             11.0           20.3
+   scaling and silu                                                 15.5           14.1
+   gate times up, and quantizing it                                 18.3            0.4
