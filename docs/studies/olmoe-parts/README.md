@@ -4,18 +4,17 @@ Used by [ADR 0020](../../adr/0020-olmoe-outside-experts.md).
 
 ## Speed on QEMU
 
-Million operations per second, on one thread of a 4-core x86 machine with QEMU 8.2.2:
+Million operations per second, on one thread of a 4-core x86 machine with QEMU 8.2.2. The first two columns are the median of three runs. An earlier run was slower, so the last two show the slowest of all four:
 
-| Operation | VLEN 256 | VLEN 1024 |
-| --- | --- | --- |
-| int8 multiply and add, 1 token | 127 | 138 |
-| int8 multiply and add, 8 tokens | 174 | 397 |
-| Float sums over 256 columns, vector | 69 | 109 |
-| Float sums over 256 columns, scalar | 97 | 108 |
-| Add a scaled row of 128, vector | 41 | 54 |
-| Softmax over 256 values, vector | 5.5 | 8.9 |
+| Operation | VLEN 256 | VLEN 1024 | Slowest, 256 | Slowest, 1024 |
+| --- | --- | --- | --- | --- |
+| int8 multiply and add, 1 token | 177 | 176 | 127 | 138 |
+| int8 multiply and add, 8 tokens | 258 | 380 | 174 | 327 |
+| Float sums over 256 columns | 103 | 88 | 69 | 76 |
+| Add a scaled row of 128 | 52 | 47 | 41 | 46 |
+| Softmax over 256 values | 7.6 | 8.9 | 5.5 | 5.0 |
 
-QEMU says nothing about real hardware: there, vector code is far faster than scalar code.
+QEMU's speed says nothing about real hardware.
 
 To repeat it, build the `qemu` preset, and then from the top of the repository:
 
@@ -27,9 +26,9 @@ qemu-riscv64 -cpu rv64,v=true,vlen=256,elen=64,vext_spec=v1.0 build/qemu_speed
 
 ## Calculations
 
-One token with int8 matrices reads 805 + 268 + 103 = 1,177 million int8 weights. At 127 and 138 million per second, that is 9.3 and 8.5 seconds.
+One token with int8 matrices reads 805 + 268 + 103 = 1,177 million int8 weights. At 177 and 176 million per second, that is 6.6 and 6.7 seconds. At the slowest speeds it is 9.3 and 8.5.
 
-With float attention matrices and output layer, 371 million of these run at the speed of float sums, 69 and 109. Together that is 11.7 and 9.2 seconds.
+With float attention matrices and output layer, 371 million of these run at the speed of float sums, 103 and 88. Together that is 8.2 and 8.8 seconds.
 
 Cycles for a layer's attention matrices, 16.8 million weights, with one token and weights in L1:
 

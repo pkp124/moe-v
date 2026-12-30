@@ -40,10 +40,10 @@ Weights read for each generated token:
 
 | Option | Cycles per layer for the attention matrices, from L1, VLEN 256 and 1024 | Seconds per token on QEMU, one thread | All weights |
 | --- | --- | --- | --- |
-| **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 9.3 and 8.5 | 7.2 GB |
-| Float | 13 M and 8.4 M | 11.7 and 9.2 | 8.3 GB |
+| **int8, with the kernels of the experts** | 3.5 M and 1.5 M | 6.6 and 6.7 | 7.2 GB |
+| Float | 13 M and 8.4 M | 8.2 and 8.8 | 8.3 GB |
 
-These are calculated from measured speeds. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
+These are calculated from measured speeds. QEMU's speed varied by up to 40% between runs, so its difference is not certain, but the one in cycles is large. For comparison, the experts of a layer take 10.5 and 4.6 million cycles for one token. Float would be more accurate, but how much int8 costs is not measured yet.
 
 **Rounding in the rest: normalization, rotation, attention scores, softmax**
 
@@ -93,7 +93,7 @@ These are calculated from measured speeds. For comparison, the experts of a laye
 - The sums of squares in normalization are added in order, by scalar code. That is about 8,000 values per layer and token.
 - **Main risk:** one scale for each token may be too coarse where a few values are much larger than the rest, which is [known to happen](https://arxiv.org/pdf/2405.14428) in models with this kind of feed-forward layer. Issue 10 compares the int8 model with the published one before the kernels are written. If it chooses clearly other tokens, this record is opened again.
 - The reference run and MoeV round differently in float. So the reference also stores by how much each best score wins, and only prompts where that is clearly more than rounding are used.
-- 32 prompt tokens and 32 generated ones take up to 10 minutes on QEMU with one thread.
+- 32 prompt tokens and 32 generated ones take about 7 to 10 minutes on QEMU with one thread.
 - The full model needs a 7.2 GB file, so CI runs a small random model through the same code.
 
 ## Evidence
