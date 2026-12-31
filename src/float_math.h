@@ -1,5 +1,5 @@
 /* Single-precision functions that give the same bits on every target. They use
- * only basic operations in a fixed order, and nothing from the C library. */
+ * only basic operations and square roots in a fixed order, and nothing from the C library. */
 #ifndef MOEV_FLOAT_MATH_H
 #define MOEV_FLOAT_MATH_H
 
@@ -9,6 +9,13 @@
 #if FLT_EVAL_METHOD != 0
 #error "float arithmetic must be done in single precision"
 #endif
+
+/* IEEE 754 defines the result exactly. Needs -fno-math-errno, so that it never
+ * calls the C library. */
+static inline float moev_sqrtf(float x)
+{
+    return __builtin_sqrtf(x);
+}
 
 /* Adds a half and cuts off the fraction, away from zero. This is the nearest
  * integer, except for the last value below a half, which gives 1. |x| must be

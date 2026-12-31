@@ -1,9 +1,12 @@
-/* Runs whole mixture-of-experts layers on all harts. The results must have the
- * checksums in moe_fixture.c, which test_moe compares with a plain version. */
+/* Normalizes rows and runs whole mixture-of-experts layers on all harts. The results must have the
+ * checksums in moe_fixture.c, which test_moe compares with a plain version, or in
+ * normalize_fixture.h. */
 #include "baremetal.h"
 #include "moe_fixture.h"
+#include "moev/kernel.h"
 #include "moev/moe.h"
 #include "moev_platform.h"
+#include "normalize_fixture.h"
 #include "plain_moe.h"
 
 #include <stdbool.h>
@@ -56,10 +59,31 @@ static int compare(const fixture_case *c, moev_status status)
     return status != MOEV_OK || checksum != c->checksum;
 }
 
+/* Every hart normalizes with its own vector length. */
+static int check_normalize(uint32_t hart)
+{
+    static float x[MOEV_NUM_HARTS][NORMALIZE_WIDTH];
+    static float weights[MOEV_NUM_HARTS][NORMALIZE_WIDTH];
+    static uint32_t checksum[MOEV_NUM_HARTS];
+    int failed = 0;
+
+    checksum[hart] =
+        normalize_checksum(moev_float_ops_for_vlen(moev_hart_vlen()), x[hart], weights[hart]);
+    hart_barrier();
+    for (uint32_t h = 0; hart == 0 && h < MOEV_NUM_HARTS; h++) {
+        bool same = checksum[h] == normalize_expected;
+        print_text("normalize on hart ");
+        print_number(h);
+        print_text(same ? ": same bits as other targets\n" : ": OTHER BITS than other targets\n");
+        failed |= !same;
+    }
+    return failed;
+}
+
 int hart_main(uint32_t hart)
 {
     static bool fits;
-    int failed = 0;
+    int failed = check_normalize(hart);
 
     /* The last case would double the time and use the same code. */
     for (size_t i = 0; i < FIXTURE_CASES - 1; i++) {

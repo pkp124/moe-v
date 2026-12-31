@@ -2,6 +2,7 @@
  * must give the same bits and write nothing past the end. Where the result can't
  * be used because a value was not finite, only the return value has to match. */
 #include "kernels/float_ops.h"
+#include "normalize_fixture.h"
 #include "test_support.h"
 
 #include <float.h>
@@ -124,6 +125,48 @@ static void test_values(size_t n, int kind)
           n);
 }
 
+static void test_normalize(size_t n, int kind)
+{
+    static pair p;
+    static float x[MAX];
+    static float weights[MAX];
+    const float eps = 1e-5f;
+    fill(x, n, kind);
+    fill(weights, n, ORDINARY);
+
+    /* The squares of the largest floats overflow. */
+    float sum = 0.0f;
+    double exact = 0.0;
+    for (size_t i = 0; i < n; i++) {
+        sum += x[i] * x[i];
+        exact += (double) x[i] * x[i];
+    }
+    bool finite = isfinite(sum);
+    CHECK(kind != ORDINARY || finite, "%zu ordinary values", n);
+    CHECK(kind < FIRST_BAD || n == 0 || !finite, "%zu values, kind %d", n, kind);
+
+    fill_pair(&p, n, ORDINARY);
+    CHECK(scalar->normalize(x, weights, eps, n, p.expected) == finite, "scalar, %zu, kind %d", n,
+          kind);
+    CHECK(ops->normalize(x, weights, eps, n, p.got) == finite, "%zu values, kind %d", n, kind);
+    check_pair(&p, n, finite, "normalize", kind);
+
+    if (finite) {
+        double factor = 1.0 / sqrt(exact / (double) n + (double) eps);
+        for (size_t i = 0; i < n; i++) {
+            double want = x[i] * factor * weights[i];
+            CHECK(fabs(p.got[i] - want) <= 2e-6 * fabs(want) + 1e-43,
+                  "normalize, %zu values, kind %d: value %zu is %a, exactly %a", n, kind, i,
+                  (double) p.got[i], want);
+        }
+    }
+
+    /* In place. */
+    memcpy(p.got, x, n * sizeof x[0]);
+    ops->normalize(p.got, weights, eps, n, p.got);
+    check_pair(&p, n, finite, "normalize in place", kind);
+}
+
 static void test_quantize(size_t n, int kind)
 {
     static float x[MAX];
@@ -229,6 +272,7 @@ int main(int argc, char **argv)
     for (size_t n = 0; n <= MAX; n += n < 140 ? 1 : 16) {
         for (int kind = 0; kind < KINDS; kind++) {
             test_values(n, kind);
+            test_normalize(n, kind);
             test_quantize(n, kind);
         }
         test_scale_and_copy(n);
@@ -237,5 +281,10 @@ int main(int argc, char **argv)
         }
     }
     test_whole_range();
+
+    static float x[NORMALIZE_WIDTH];
+    static float weights[NORMALIZE_WIDTH];
+    uint32_t checksum = normalize_checksum(ops, x, weights);
+    CHECK(checksum == normalize_expected, "normalize has checksum 0x%08x", checksum);
     return EXIT_SUCCESS;
 }

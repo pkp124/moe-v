@@ -12,6 +12,8 @@ target_compile_options(
             -Wstrict-prototypes
             # Merging a multiply and an add changes results, and only some targets do it.
             -ffp-contract=off
+            # Lets a square root be one instruction, without the C library.
+            -fno-math-errno
             $<$<BOOL:${MOEV_WARNINGS_AS_ERRORS}>:-Werror>)
 
 if(MOEV_SANITIZE)

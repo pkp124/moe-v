@@ -4,6 +4,7 @@
  * float_math.h explains the steps of exp and silu. They are the same here, in the
  * same order. Multiply and add are never merged, because that rounds once
  * instead of twice. */
+#include "float_math.h"
 #include "kernels/float_ops.h"
 #include "prefetch.h"
 
@@ -143,6 +144,29 @@ static void multiply(float *x, const float *y, size_t count)
     }
 }
 
+static bool normalize(const float *x, const float *weights, float eps, size_t count, float *out)
+{
+    if (count == 0) {
+        return true;
+    }
+    vfloat32m1_t total = __riscv_vfmv_s_f_f32m1(0.0f, 1);
+    for (size_t vl, i = 0; i < count; i += vl) {
+        vl = __riscv_vsetvl_e32m8(count - i);
+        vfloat32m8_t v = __riscv_vle32_v_f32m8(x + i, vl);
+        v = __riscv_vfmul_vv_f32m8(v, v, vl);
+        total = __riscv_vfredosum_vs_f32m8_f32m1(v, total, vl); /* one after the other */
+    }
+    float sum = __riscv_vfmv_f_s_f32m1_f32(total);
+    float factor = 1.0f / moev_sqrtf(sum / (float) count + eps);
+    for (size_t vl, i = 0; i < count; i += vl) {
+        vl = __riscv_vsetvl_e32m8(count - i);
+        vfloat32m8_t v = __riscv_vfmul_vf_f32m8(__riscv_vle32_v_f32m8(x + i, vl), factor, vl);
+        v = __riscv_vfmul_vv_f32m8(v, __riscv_vle32_v_f32m8(weights + i, vl), vl);
+        __riscv_vse32_v_f32m8(out + i, v, vl);
+    }
+    return sum <= FLT_MAX;
+}
+
 static bool quantize(const float *x, size_t count, int8_t *out, float *row_scale)
 {
     union {
@@ -195,6 +219,7 @@ const moev_float_ops moev_float_ops_rvv = {
     .scale = scale,
     .silu = silu,
     .multiply = multiply,
+    .normalize = normalize,
     .quantize = quantize,
     .add_scaled = add_scaled,
     .copy = copy,

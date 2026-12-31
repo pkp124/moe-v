@@ -78,7 +78,7 @@ Before the tasks, the cores divide the tokens to choose experts and quantize the
 **The same bits everywhere.** The layer gives the same bits for every schedule, VLEN and target:
 
 - The matrices are int8, with one scale for each output, and their sums are exact.
-- The rest uses only `+ - * /` in single precision, in a fixed order. `exp` is MoeV's own, because C libraries differ.
+- The rest uses only `+ - * /` and square roots in single precision, in a fixed order. `exp` is MoeV's own, because C libraries differ.
 - A value that is infinite or not a number, or becomes so on the way, makes the layer return an error.
 - Compilers may not merge a multiply and an add on their own (`-ffp-contract=off`).
 
@@ -86,7 +86,7 @@ Against double precision with weights that were not quantized, the error on smal
 
 ## Running OLMoE
 
-Step 4 adds the parts around the MoE layer. This is planned, not built:
+Step 4 adds the parts around the MoE layer. Most of it is planned, not built:
 
 ```mermaid
 flowchart LR
@@ -96,7 +96,7 @@ flowchart LR
     d <--> c[("Keys and values of<br/>earlier tokens")]
 ```
 
-The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
+The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. Normalization is built, as one more function in the table of float functions. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
 
 ## Weight layout
 
