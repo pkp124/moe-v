@@ -11,15 +11,29 @@ static bool all_finite(const float *x, size_t count)
     return zero == 0.0f;
 }
 
-static void route(const float *router, size_t experts, size_t width, const float *x, float *sums)
+static void sum_rows(const float *table, size_t stride, size_t cols, size_t rows, const float *x,
+                     float factor, float *sums)
 {
-    for (size_t e = 0; e < experts; e++) {
-        sums[e] = 0.0f;
+    for (size_t c = 0; c < cols; c++) {
+        sums[c] = 0.0f;
     }
-    for (size_t i = 0; i < width; i++) {
-        for (size_t e = 0; e < experts; e++) {
-            sums[e] += router[i * experts + e] * x[i];
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t c = 0; c < cols; c++) {
+            sums[c] += table[r * stride + c] * x[r];
         }
+    }
+    for (size_t c = 0; c < cols; c++) {
+        sums[c] *= factor;
+    }
+}
+
+static void rotate(float *x, const float *cosines, const float *sines, size_t half)
+{
+    for (size_t i = 0; i < half; i++) {
+        float a = x[i];
+        float b = x[i + half];
+        x[i] = a * cosines[i] - b * sines[i];
+        x[i + half] = b * cosines[i] + a * sines[i];
     }
 }
 
@@ -112,7 +126,8 @@ static void copy(int8_t *out, const int8_t *x, size_t count)
 const moev_float_ops moev_float_ops_scalar = {
     .name = "float_ops_scalar",
     .all_finite = all_finite,
-    .route = route,
+    .sum_rows = sum_rows,
+    .rotate = rotate,
     .softmax = softmax,
     .scale = scale,
     .silu = silu,

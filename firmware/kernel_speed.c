@@ -127,7 +127,9 @@ static void time_float_ops(const moev_float_ops *ops)
     MOEV_TIME("quantize", VALUES, ops->quantize(x, VALUES, inputs, &scale));
     MOEV_TIME("multiply", VALUES, ops->multiply(y, x, VALUES));
     MOEV_TIME("add_scaled", VALUES, ops->add_scaled(y, x, 0.5f, VALUES));
-    MOEV_TIME("route", EXPERTS * INPUTS, ops->route(router, EXPERTS, INPUTS, x, y));
+    MOEV_TIME("sum_rows", EXPERTS * INPUTS,
+              ops->sum_rows(router, EXPERTS, EXPERTS, INPUTS, x, 1.0f, y));
+    MOEV_TIME("rotate", VALUES, ops->rotate(y, x, x, VALUES / 2));
     MOEV_TIME("softmax", EXPERTS, ops->softmax(y, EXPERTS));
     MOEV_TIME("copy", 256, ops->copy(weights, inputs, 256));
 }

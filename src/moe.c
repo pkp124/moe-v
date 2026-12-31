@@ -2,6 +2,7 @@
 
 #include "kernels/float_ops.h"
 #include "moev/matmul.h"
+#include "workspace.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -53,15 +54,6 @@ static size_t max_tasks(const moev_moe *layer)
            (2 * moev_panel_count(layer->hidden) + moev_panel_count(layer->width));
 }
 
-/* Gives out the next `bytes` of the workspace, or only counts them if `base` is
- * NULL. Every piece starts on its own cache line. */
-static void *place(char *base, size_t *used, size_t bytes)
-{
-    void *piece = base ? base + *used : NULL;
-    *used += (bytes + MOEV_WORKSPACE_ALIGN - 1) / MOEV_WORKSPACE_ALIGN * MOEV_WORKSPACE_ALIGN;
-    return piece;
-}
-
 /* Divides the workspace, and returns its size. */
 static size_t lay_out(struct moev_moe_state *s, char *base, const moev_moe *layer, size_t tokens,
                       uint32_t num_workers)
@@ -70,26 +62,26 @@ static size_t lay_out(struct moev_moe_state *s, char *base, const moev_moe *laye
     size_t tasks = max_tasks(layer);
     size_t used = 0;
 
-    place(base, &used, sizeof *s);
-    s->inputs = place(base, &used, tokens * layer->width);
-    s->input_scales = place(base, &used, tokens * sizeof(float));
-    s->chosen = place(base, &used, rows * sizeof(uint32_t));
-    s->scores = place(base, &used, rows * sizeof(float));
-    s->chosen_row = place(base, &used, rows * sizeof(uint32_t));
-    s->first_row = place(base, &used, ((size_t) layer->num_experts + 1) * sizeof(uint32_t));
-    s->row_token = place(base, &used, rows * sizeof(uint32_t));
-    s->unfinished = place(base, &used, layer->num_experts * sizeof(atomic_uint));
-    s->gate = place(base, &used, rows * layer->hidden * sizeof(float));
-    s->up = place(base, &used, rows * layer->hidden * sizeof(float));
-    s->middle = place(base, &used, rows * layer->hidden);
-    s->middle_scales = place(base, &used, rows * sizeof(float));
-    s->down = place(base, &used, rows * layer->width * sizeof(float));
-    s->tasks = place(base, &used, tasks * sizeof(moev_task));
-    s->args = place(base, &used, tasks * sizeof(task_args));
-    s->gathered = place(base, &used, num_workers * BATCH * layer->width);
-    s->sums = place(base, &used, num_workers * tokens * MOEV_PANEL_COLS * sizeof(int32_t));
-    s->softmax = place(base, &used, (size_t) num_workers * layer->num_experts * sizeof(float));
-    s->run_workspace = place(
+    moev_place(base, &used, sizeof *s);
+    s->inputs = moev_place(base, &used, tokens * layer->width);
+    s->input_scales = moev_place(base, &used, tokens * sizeof(float));
+    s->chosen = moev_place(base, &used, rows * sizeof(uint32_t));
+    s->scores = moev_place(base, &used, rows * sizeof(float));
+    s->chosen_row = moev_place(base, &used, rows * sizeof(uint32_t));
+    s->first_row = moev_place(base, &used, ((size_t) layer->num_experts + 1) * sizeof(uint32_t));
+    s->row_token = moev_place(base, &used, rows * sizeof(uint32_t));
+    s->unfinished = moev_place(base, &used, layer->num_experts * sizeof(atomic_uint));
+    s->gate = moev_place(base, &used, rows * layer->hidden * sizeof(float));
+    s->up = moev_place(base, &used, rows * layer->hidden * sizeof(float));
+    s->middle = moev_place(base, &used, rows * layer->hidden);
+    s->middle_scales = moev_place(base, &used, rows * sizeof(float));
+    s->down = moev_place(base, &used, rows * layer->width * sizeof(float));
+    s->tasks = moev_place(base, &used, tasks * sizeof(moev_task));
+    s->args = moev_place(base, &used, tasks * sizeof(task_args));
+    s->gathered = moev_place(base, &used, num_workers * BATCH * layer->width);
+    s->sums = moev_place(base, &used, num_workers * tokens * MOEV_PANEL_COLS * sizeof(int32_t));
+    s->softmax = moev_place(base, &used, (size_t) num_workers * layer->num_experts * sizeof(float));
+    s->run_workspace = moev_place(
         base, &used, moev_run_workspace_bytes((uint32_t) tasks, layer->num_experts, num_workers));
     return used;
 }
@@ -147,7 +139,8 @@ static void choose_experts(struct moev_moe_state *s, const moev_moe *layer, cons
                            float *softmax, uint32_t *chosen, float *scores)
 {
     const moev_float_ops *ops = float_ops();
-    ops->route(layer->router, layer->num_experts, layer->width, x, softmax);
+    ops->sum_rows(layer->router, layer->num_experts, layer->num_experts, layer->width, x, 1.0f,
+                  softmax);
     check_range(s, ops->all_finite(softmax, layer->num_experts));
     float total = ops->softmax(softmax, layer->num_experts);
 

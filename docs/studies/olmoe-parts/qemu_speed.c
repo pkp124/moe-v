@@ -49,7 +49,7 @@ int main(void)
         g[i] = (float) (i % 89) * .01f - .4f;
     for (int j = 0; j < 2; j++) {
         printf("%s\n", ops[j]->name);
-        RATE(" sums over 256 columns", 256.0 * 128, ops[j]->route(f, 256, 128, g, h));
+        RATE(" sums over 256 columns", 256.0 * 128, ops[j]->sum_rows(f, 256, 256, 128, g, 1.0f, h));
         RATE(" add_scaled 128", 128.0 * 256,
              for (int t = 0; t < 256; t++) ops[j]->add_scaled(h, f + 128 * t, .3f, 128));
         RATE(" softmax 256", 256, ops[j]->softmax(h, 256));

@@ -40,3 +40,24 @@ Cycles for a layer's attention matrices, 16.8 million weights, with one token an
 Attention at 256 tokens: 16 layers x 256 positions x 2,048 values, for keys and for values, is 17 million multiplications.
 
 Keys and values for each token: 2 x 2,048 floats in 16 layers, or 262 kB.
+
+## Attention on gem5
+
+`attention_speed.c` times one token through attention with the shape of OLMoE's, on gem5 26.0 with weights in DRAM. Million cycles:
+
+| Cores | First token | With 255 earlier tokens |
+| --- | --- | --- |
+| 1 narrow (VLEN 256) | 6.6 | 7.8 |
+| 1 wide (VLEN 1024) | 5.8 | 6.7 |
+| 1 narrow + 1 wide | 3.2 | 3.7 |
+
+The calculation above gives 3.5 and 1.5 for weights in L1. From DRAM, attention takes the same time for each weight as the experts, which have three times as many and take 19.7 and 16.0 ([float-parts](../float-parts/README.md)).
+
+To repeat it, copy the file to `firmware/`, add these lines to `firmware/CMakeLists.txt`, then use the `gem5` preset:
+
+```cmake
+moev_add_firmware_test(attention_speed SYSTEMS 1n 1w 1n1w)
+foreach(system IN ITEMS 1n 1w 1n1w)
+  target_link_libraries(attention_speed_${system} PRIVATE MoeV::attention)
+endforeach()
+```

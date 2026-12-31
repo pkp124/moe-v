@@ -52,9 +52,27 @@ target_sources(
   PRIVATE moe.c
   PUBLIC FILE_SET HEADERS
          BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
-         FILES "${PROJECT_SOURCE_DIR}/include/moev/moe.h")
+         FILES "${PROJECT_SOURCE_DIR}/include/moev/linear.h"
+               "${PROJECT_SOURCE_DIR}/include/moev/moe.h")
 target_link_libraries(moev_moe PUBLIC MoeV::kernels MoeV::runtime
                                PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
   target_compile_options(moev_moe PRIVATE -march=rv64gc)
+endif()
+
+# Attention of a layer.
+add_library(moev_attention STATIC)
+add_library(MoeV::attention ALIAS moev_attention)
+
+target_sources(
+  moev_attention
+  PRIVATE attention.c products.c
+  PUBLIC FILE_SET HEADERS
+         BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
+         FILES "${PROJECT_SOURCE_DIR}/include/moev/attention.h"
+               "${PROJECT_SOURCE_DIR}/include/moev/linear.h")
+target_link_libraries(moev_attention PUBLIC MoeV::kernels MoeV::runtime
+                                     PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+  target_compile_options(moev_attention PRIVATE -march=rv64gc)
 endif()

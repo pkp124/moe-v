@@ -19,8 +19,7 @@ float plain_quantize(const float *x, size_t count, int8_t *out)
     return largest / 127.0f;
 }
 
-/* out[c] = weights[c] * x, in the number format of the layer. */
-static void multiply(const moev_linear_i8 *m, const int8_t *x, float x_scale, float *out)
+void plain_multiply(const moev_linear_i8 *m, const int8_t *x, float x_scale, float *out)
 {
     size_t depth = m->weights.depth;
     for (size_t c = 0; c < m->weights.cols; c++) {
@@ -75,13 +74,13 @@ void plain_moe(const moev_moe *layer, const float *x, uint32_t tokens, float *y)
             float u[PLAIN_MAX_HIDDEN];
             float d[PLAIN_MAX_WIDTH];
             int8_t middle[PLAIN_MAX_HIDDEN];
-            multiply(&layer->experts[e].gate, input, input_scale, g);
-            multiply(&layer->experts[e].up, input, input_scale, u);
+            plain_multiply(&layer->experts[e].gate, input, input_scale, g);
+            plain_multiply(&layer->experts[e].up, input, input_scale, u);
             for (size_t i = 0; i < hidden; i++) {
                 g[i] = moev_silu(g[i]) * u[i];
             }
             float middle_scale = plain_quantize(g, hidden, middle);
-            multiply(&layer->experts[e].down, middle, middle_scale, d);
+            plain_multiply(&layer->experts[e].down, middle, middle_scale, d);
             for (size_t i = 0; i < width; i++) {
                 y[i] += scores[e] / total * d[i];
             }

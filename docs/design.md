@@ -86,7 +86,7 @@ Against double precision with weights that were not quantized, the error on smal
 
 ## Running OLMoE
 
-Step 4 adds the parts around the MoE layer. Most of it is planned, not built:
+Step 4 adds the parts around the MoE layer. Attention and normalization are built. The weights file and the program around the layers are not:
 
 ```mermaid
 flowchart LR
@@ -96,7 +96,22 @@ flowchart LR
     d <--> c[("Keys and values of<br/>earlier tokens")]
 ```
 
-The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. Normalization is built, as one more function in the table of float functions. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
+The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
+
+All cores compute attention together, and wait for each other after each step:
+
+```mermaid
+flowchart LR
+    a["Quantize<br/>the tokens"] --> b[["q, k and v matrices"]] --> c["Normalize<br/>q and k"] --> d["Rotate, and store<br/>keys and values"] --> e(["Heads: scores,<br/>softmax, sum"]) --> f["Quantize<br/>the results"] --> g[["o matrix"]] --> h["Check for<br/>overflow"]
+```
+
+| Shape | How the work is divided |
+| --- | --- |
+| Double border | Panels of the matrices, from the shared list. A schedule sees q, k, v and o as the experts 0 to 3 |
+| Round | The next head of the next token, from a counter |
+| Other steps | Equal shares of the tokens. Keys and values are stored by head, so that cores also share a single token |
+
+Attention gives the same bits for every schedule and target, and for any number of tokens at once. Against double precision with weights that were not quantized, the error on a small random layer is 1.2%.
 
 ## Weight layout
 
