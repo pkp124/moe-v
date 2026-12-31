@@ -8,7 +8,7 @@
 #include <pthread.h>
 #include <string.h>
 
-enum { MAX_HARTS = 4, WIDTH = ATTENTION_WIDTH, TOKENS = ATTENTION_TOKENS };
+enum { MAX_HARTS = ATTENTION_HEADS + 1, WIDTH = ATTENTION_WIDTH, TOKENS = ATTENTION_TOKENS };
 
 static pthread_barrier_t barrier;
 
@@ -119,7 +119,9 @@ static void test_same_bits(const moev_attention *layer)
     static const uint32_t steps[] = {1, 3, 7, TOKENS};
     static const uint32_t capacities[] = {TOKENS, TOKENS + 13, 64};
     int runs = 0;
-    for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
+    static const uint32_t hart_counts[] = {1, 2, 3, 4, MAX_HARTS};
+    for (size_t n = 0; n < sizeof hart_counts / sizeof hart_counts[0]; n++) {
+        uint32_t harts = hart_counts[n];
         uint64_t matrix_harts[4] = {~0ull, 1, 1ull << (harts - 1), 1};
         uint32_t positions[MAX_HARTS] = {0};
         const moev_schedule schedules[] = {
@@ -270,6 +272,17 @@ static void test_out_of_range(const moev_attention *layer)
         (i == 0 ? &large.q : i == 1 ? &large.k : i == 2 ? &large.v : &large.o)->scales = huge;
         check_refused(&large, attention_x, &moev_default_schedule, MOEV_ERR_RANGE,
                       "a matrix with huge results");
+    }
+
+    /* The sum of squares in normalization overflows, and would turn q or k into 0. */
+    for (size_t i = 0; i < WIDTH; i++) {
+        huge[i] = 1e25f;
+    }
+    for (int i = 0; i < 2; i++) {
+        moev_attention large = *layer;
+        (i == 0 ? &large.q : &large.k)->scales = huge;
+        check_refused(&large, attention_x, &moev_default_schedule, MOEV_ERR_RANGE,
+                      "a mean square that is too large");
     }
 
     /* Only the scores overflow. */

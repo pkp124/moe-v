@@ -65,6 +65,8 @@ typedef struct {
      * cache if the run succeeds. If it doesn't, the cache can still be used. */
     moev_attention_cache *cache;
 
+    /* One run goes through two lists of tasks: q, k and v, then o. A next_task of
+     * your own has to start again for the second. */
     const moev_schedule *schedule;
     const moev_worker *workers; /* indexed by hart */
     uint32_t num_workers;
