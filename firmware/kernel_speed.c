@@ -123,6 +123,7 @@ static void time_float_ops(const moev_float_ops *ops)
     /* One panel at a time, as in the layer. */
     MOEV_TIME("scale", MOEV_PANEL_COLS, ops->scale(results, x, 0.5f, MOEV_PANEL_COLS, y));
     MOEV_TIME("silu", MOEV_PANEL_COLS, ops->silu(y, MOEV_PANEL_COLS));
+    MOEV_TIME("normalize", VALUES, ops->normalize(x, x, 1e-5f, VALUES, y));
     MOEV_TIME("quantize", VALUES, ops->quantize(x, VALUES, inputs, &scale));
     MOEV_TIME("multiply", VALUES, ops->multiply(y, x, VALUES));
     MOEV_TIME("add_scaled", VALUES, ops->add_scaled(y, x, 0.5f, VALUES));

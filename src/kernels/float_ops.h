@@ -30,6 +30,12 @@ typedef struct {
     /* x[i] *= y[i] */
     void (*multiply)(float *x, const float *y, size_t count);
 
+    /* out[i] = x[i] * (1 / sqrt(mean of x[i]^2 + eps)) * weights[i], with the
+     * squares added in the order of i. eps must be above 0. `out` may be `x`.
+     * Returns false if the sum of the squares is infinite or not a number, and
+     * `out` can't be used then. */
+    bool (*normalize)(const float *x, const float *weights, float eps, size_t count, float *out);
+
     /* Turns x into int8, with x[i] close to out[i] * scale. If any value is
      * infinite or not a number, returns false, and `out` and `scale` are 0. */
     bool (*quantize)(const float *x, size_t count, int8_t *out, float *scale);

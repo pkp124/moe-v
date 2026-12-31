@@ -58,6 +58,22 @@ static void multiply(float *x, const float *y, size_t count)
     }
 }
 
+static bool normalize(const float *x, const float *weights, float eps, size_t count, float *out)
+{
+    if (count == 0) {
+        return true;
+    }
+    float sum = 0.0f;
+    for (size_t i = 0; i < count; i++) {
+        sum += x[i] * x[i];
+    }
+    float factor = 1.0f / moev_sqrtf(sum / (float) count + eps);
+    for (size_t i = 0; i < count; i++) {
+        out[i] = x[i] * factor * weights[i];
+    }
+    return sum <= FLT_MAX;
+}
+
 static bool quantize(const float *x, size_t count, int8_t *out, float *row_scale)
 {
     bool finite = all_finite(x, count);
@@ -101,6 +117,7 @@ const moev_float_ops moev_float_ops_scalar = {
     .scale = scale,
     .silu = silu,
     .multiply = multiply,
+    .normalize = normalize,
     .quantize = quantize,
     .add_scaled = add_scaled,
     .copy = copy,
