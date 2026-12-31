@@ -25,3 +25,9 @@ target_link_libraries(test_model PRIVATE MoeV::moe Threads::Threads)
 if(CMAKE_CROSSCOMPILING_EMULATOR)
   moev_add_shared_weights_test()
 endif()
+
+# The converter runs on the host only, so one preset is enough.
+find_package(Python3 COMPONENTS Interpreter NumPy)
+if(NOT CMAKE_CROSSCOMPILING AND Python3_NumPy_FOUND)
+  add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")
+endif()
