@@ -151,7 +151,15 @@ static void test_normalize(size_t n, int kind)
     CHECK(ops->normalize(x, weights, eps, n, p.got) == finite, "%zu values, kind %d", n, kind);
     check_pair(&p, n, finite, "normalize", kind);
 
-    if (finite) {
+    if (finite && n > 0) {
+        /* The bits, against the definition. */
+        float scale_by = 1.0f / sqrtf(sum / (float) n + eps);
+        for (size_t i = 0; i < n; i++) {
+            float want = x[i] * scale_by * weights[i];
+            CHECK(same_bits(&p.got[i], &want, sizeof want),
+                  "normalize, %zu values, kind %d: value %zu is %a, not %a", n, kind, i,
+                  (double) p.got[i], (double) want);
+        }
         double factor = 1.0 / sqrt(exact / (double) n + (double) eps);
         for (size_t i = 0; i < n; i++) {
             double want = x[i] * factor * weights[i];

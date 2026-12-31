@@ -3,7 +3,8 @@
  *
  * float_math.h explains the steps of exp and silu. They are the same here, in the
  * same order. Multiply and add are never merged, because that rounds once
- * instead of twice. */
+ * instead of twice. Sums use vfredosum. QEMU and gem5 also add in order for
+ * vfredusum, so no test would find it, but hardware may not. */
 #include "float_math.h"
 #include "kernels/float_ops.h"
 #include "prefetch.h"

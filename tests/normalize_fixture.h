@@ -9,15 +9,17 @@
 enum { NORMALIZE_WIDTH = 2048 }; /* as in OLMoE */
 
 /* Of the results, the same on every target. 0 if a row is refused. */
-static const uint32_t normalize_expected = 0x6f2aa9fd;
+static const uint32_t normalize_expected = 0x6cfe3cd0;
 
 /* `x` and `weights` have room for NORMALIZE_WIDTH values. */
 static inline uint32_t normalize_checksum(const moev_float_ops *ops, float *x, float *weights)
 {
+    /* With these lengths, adding in another order or merging the multiply and add
+     * changes the results. */
     static const struct {
         size_t count;
         float size;
-    } rows[] = {{NORMALIZE_WIDTH, 0.01f}, {131, 1e-3f}, {77, 1e15f}};
+    } rows[] = {{NORMALIZE_WIDTH, 0.01f}, {48, 1e-3f}, {22, 1e15f}};
     uint32_t checksum = 0;
     for (size_t r = 0; r < sizeof rows / sizeof rows[0]; r++) {
         for (size_t i = 0; i < rows[r].count; i++) {
