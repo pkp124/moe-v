@@ -171,9 +171,9 @@ memory:
 <p>Nothing about scheduling belongs in this file. The test is simple: would the field change if the same chip ran another schedule? Then it goes in the schedule (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0015-schedule-separate.md">ADR 0015</a>).</p>
 
 <h2>What works today</h2>
-<p class="note">As of 30 December 2026. The <a href="https://github.com/pkp124/moe-v/milestones">milestones</a> show the current state.</p>
+<p class="note">As of 1 January 2027. The <a href="https://github.com/pkp124/moe-v/milestones">milestones</a> show the current state.</p>
 <figure>
-<svg viewBox="0 0 480 116" role="img" aria-label="Steps one and two are done, step three is under way, step four comes later.">
+<svg viewBox="0 0 480 116" role="img" aria-label="Steps one and two are done, step three is under way, and step four is done.">
 <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>
 <rect x="4" y="8" width="112" height="74" rx="6" class="y"/>
 <text x="60" y="41" class="t on s">1. Kernels</text>
@@ -187,10 +187,10 @@ memory:
 <text x="300" y="41" class="t  s">3. Schedules</text>
 <text x="300" y="59" class="t  s">more cores</text>
 <text x="300" y="106" class="t bold">now</text>
-<rect x="364" y="8" width="112" height="74" rx="6" class="g"/>
-<text x="420" y="41" class="t  s">4. OLMoE</text>
-<text x="420" y="59" class="t  s">a real model</text>
-<text x="420" y="106" class="t bold">later</text>
+<rect x="364" y="8" width="112" height="74" rx="6" class="y"/>
+<text x="420" y="41" class="t on s">4. OLMoE</text>
+<text x="420" y="59" class="t on s">a real model</text>
+<text x="420" y="106" class="t bold">done</text>
 </svg>
 <figcaption>The four steps of the prototype.</figcaption>
 </figure>
@@ -206,7 +206,7 @@ memory:
 <tr><td>Vector code for the router, SiLU and other float parts</td><td>Built. On gem5, one token through a layer of OLMoE's size takes 19% to 30% less time (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0018-float-parts.md">ADR 0018</a>)</td></tr>
 <tr><td>Comparing schedules on 8 narrow and 8 wide cores</td><td>Done on gem5. The shared list takes 47% less time than an equal split with 128 tokens (<a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0013-scheduling.md#comparison-on-gem5">ADR 0013</a>)</td></tr>
 <tr><td>Scratchpads filled by a DMA engine</td><td>Designed, not built, <a href="https://github.com/pkp124/moe-v/blob/main/docs/adr/0011-dma.md">ADR 0011</a></td></tr>
-<tr><td>OLMoE-1B-7B with its real weights, including attention</td><td>Planned, <a href="https://github.com/pkp124/moe-v/issues/10">issue 10</a> and <a href="https://github.com/pkp124/moe-v/issues/24">issue 24</a></td></tr>
+<tr><td>OLMoE-1B-7B with its real weights, including attention</td><td>Built. On QEMU it chooses the same token as a reference in 125 of 128 cases, and in all clear ones (<a href="https://github.com/pkp124/moe-v#running-olmoe">how to run it</a>)</td></tr>
 <tr><td>A language for schedules</td><td>An idea, <a href="https://github.com/pkp124/moe-v/issues/16">issue 16</a></td></tr>
 </tbody></table></div>
 

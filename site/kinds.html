@@ -196,7 +196,7 @@
 <p>The <a href="https://arxiv.org/abs/2407.06204">survey by Cai and others</a> sorts many more models by these questions.</p>
 
 <h2>What MoeV supports</h2>
-<p>MoeV runs <b>top-k routing with softmax over feed-forward experts</b>. The number of experts, the number used per token and their size are free. That covers OLMoE, the first real model it aims for.</p>
+<p>MoeV runs <b>top-k routing with softmax over feed-forward experts</b>. The number of experts, the number used per token and their size are free. That covers OLMoE, the first real model it runs.</p>
 <ul>
 <li>A shared expert would be new to the layer, but fits the same tasks: weights applied to all tokens of an expert.</li>
 <li>Other token-choice rules, such as sigmoid scores or hash routing, change only the first step of the layer.</li>

@@ -6,10 +6,11 @@ each VLEN has its own kernel.
 
 **Status:** a small model of two MoE layers runs on QEMU and gem5. It gives the same
 bits on one core, on cores with one VLEN and on cores with both. Its weights are
-random. So does a small random model with the full structure of OLMoE, which makes the
-same choices as the code of transformers. Running the published OLMoE comes next. On 16 simulated cores, sharing tasks through one list
-takes about half the time of an equal split for a prompt of 128 tokens. The design and
-its reasons are in [docs/design.md](docs/design.md).
+random. The published [OLMoE-1B-7B](#running-olmoe) runs on QEMU and chooses the same
+tokens as the transformers library in 125 of 128 cases. The other three were nearly a
+tie. On 16 simulated cores, sharing tasks through one list takes about half the time of
+an equal split for a prompt of 128 tokens. The design and its reasons are in
+[docs/design.md](docs/design.md).
 
 New to mixture of experts? Start with the [guide](https://pkp124.github.io/moe-v/),
 which explains transformers, MoE and this project with diagrams and animations.
@@ -48,6 +49,32 @@ and `ctest --preset qemu -R panel_i8` runs one test at all of them. Set
 
 QEMU shows that results are correct. It says nothing about speed. CI runs every
 preset on each pull request.
+
+### Running OLMoE
+
+This runs [OLMoE-1B-7B](https://huggingface.co/allenai/OLMoE-1B-7B-0125) with int8
+weights on QEMU and compares its choices with a recorded run. It needs 36 GB of disk, or
+8 GB after the published files are deleted, about 10 GB of memory, and Python 3.11 or
+later.
+
+```sh
+pip install numpy safetensors huggingface_hub
+hf download allenai/OLMoE-1B-7B-0125 --local-dir olmoe \
+    --revision 9b0c1aa87e34a20052389dce1f0cf01da783f654
+tools/olmoe/convert.py olmoe olmoe-int8.moev
+
+cmake --preset qemu -DMOEV_OLMOE="$PWD/olmoe-int8.moev"
+cmake --build --preset qemu
+ctest --preset qemu -L olmoe --verbose
+```
+
+The test runs at VLEN 256 and 1024, and takes 6 to 10 minutes for each on 4 cores. Both give
+the same numbers: MoeV makes the same choice in all 63 cases that the recorded run won
+clearly, and in 125 of all 128. Up to 8 may differ, because two correct programs round
+differently ([why](docs/studies/int8-accuracy/README.md#the-reference-run)).
+
+To run texts of your own, give `build/qemu/tests/next_tokens` the numbers of their tokens,
+as described in [next_tokens.c](tests/next_tokens.c).
 
 ### Timing on gem5
 

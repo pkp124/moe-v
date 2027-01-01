@@ -18,7 +18,7 @@
 </div></header>
 <main id="main">
 <h2>One expert is larger than a core's caches</h2>
-<p>Take OLMoE-1B-7B, the model that MoeV works towards. An expert has three matrices of 2,048 by 1,024. With one byte per weight, called <b>int8</b>, that is 6.3 MB. A layer has 64 experts, and the model has 16 layers, so all experts together take 6.4 GB.</p>
+<p>Take OLMoE-1B-7B, the first real model that MoeV runs. An expert has three matrices of 2,048 by 1,024. With one byte per weight, called <b>int8</b>, that is 6.3 MB. A layer has 64 experts, and the model has 16 layers, so all experts together take 6.4 GB.</p>
 <figure>
 <svg viewBox="0 0 480 292" role="img" aria-label="Memory levels from small and fast to large and slow. One expert is larger than each of these caches.">
 <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z"/></marker></defs>

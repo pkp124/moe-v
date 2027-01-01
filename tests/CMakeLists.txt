@@ -65,23 +65,51 @@ target_link_libraries(test_forward PRIVATE MoeV::model moev_small_model Threads:
 
 moev_add_test_executable(next_tokens)
 target_link_libraries(next_tokens PRIVATE MoeV::model Threads::Threads)
-function(moev_add_reference_test name vlen)
+
+# moev_add_reference_test(<name> <weights> <reference> <vlen> [<option>...])
+#
+# Compares the model's choices with recorded ones. A <vlen> of 0 is the one that the
+# test finds.
+function(moev_add_reference_test name weights reference vlen)
+  if(vlen)
+    list(APPEND ARGN --vlen ${vlen})
+  endif()
   add_test(NAME ${name}
-           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_reference.py"
-                   "${MOEV_SMALL_MODEL}" ${vlen} ${CMAKE_CROSSCOMPILING_EMULATOR}
-                   $<TARGET_FILE:next_tokens>)
+           COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/olmoe/compare.py"
+                   "${weights}" "${CMAKE_CURRENT_SOURCE_DIR}/${reference}" ${ARGN} --
+                   ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:next_tokens>)
   set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  if(vlen)
+    moev_set_test_vlen(${vlen} ${name})
+  endif()
 endfunction()
+
+# MoeV's bits never change, so its margins can be compared strictly. They differ by
+# 0.0011 at most.
+set(small_reference "${MOEV_SMALL_MODEL}" olmoe_small_reference.json)
+set(small_options --threads 2 --within 0.003)
 if(CMAKE_CROSSCOMPILING_EMULATOR)
   foreach(vlen IN LISTS MOEV_TEST_VLENS)
-    moev_add_reference_test(reference.vlen${vlen} ${vlen})
-    moev_set_test_vlen(${vlen} reference.vlen${vlen})
+    moev_add_reference_test(reference.vlen${vlen} ${small_reference} ${vlen} ${small_options})
   endforeach()
 else()
-  moev_add_reference_test(reference 0)
+  moev_add_reference_test(reference ${small_reference} 0 ${small_options})
+endif()
+
+set(MOEV_OLMOE "" CACHE FILEPATH "The converted OLMoE-1B-7B, to run it as a test")
+if(MOEV_OLMOE AND CMAKE_CROSSCOMPILING_EMULATOR)
+  foreach(vlen IN ITEMS 256 1024)
+    moev_add_reference_test(olmoe.vlen${vlen} "${MOEV_OLMOE}" olmoe_reference.json ${vlen} --save
+                            "${CMAKE_CURRENT_BINARY_DIR}/olmoe${vlen}.txt")
+    set_tests_properties(olmoe.vlen${vlen} PROPERTIES LABELS "olmoe" TIMEOUT 7200 RUN_SERIAL ON
+                                                      FIXTURES_SETUP olmoe_results)
+  endforeach()
+  add_test(NAME olmoe.same COMMAND ${CMAKE_COMMAND} -E compare_files olmoe256.txt olmoe1024.txt)
+  set_tests_properties(olmoe.same PROPERTIES LABELS "olmoe" FIXTURES_REQUIRED olmoe_results)
 endif()
 
 # The converter runs on the host only, so one preset is enough.
 if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")
+  add_test(NAME compare COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_compare.py")
 endif()

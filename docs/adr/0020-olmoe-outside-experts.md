@@ -95,7 +95,7 @@ These are calculated from measured speeds. QEMU's speed varied by up to 50% betw
 - The sums of squares in normalization are added in order. That is four rows of 2,048 values for each layer and token. gem5 measures 1.9 cycles for each value at VLEN 256 and 0.6 at VLEN 1024, with 1,024 values in L1.
 - **Accuracy:** int8 could have lost too much. Models with this kind of feed-forward layer have a few tokens with very large values. [A study](https://arxiv.org/pdf/2405.14428) found that one scale for all tokens suffers from them, but that one scale for each token, as here, loses almost nothing. For OLMoE, the int8 model chooses the same next token as the published one in 93% of the cases, and its loss goes from 2.44 to 2.47 ([study](../studies/int8-accuracy/README.md)).
 - The reference run and MoeV round differently in float. Through the int8 steps this changes scores by more than expected, so MoeV has to make the same choice wherever the reference wins clearly, and in at least 120 of all 128 cases ([study](../studies/int8-accuracy/README.md#the-reference-run)).
-- 32 prompt tokens and 32 generated ones take about 7 to 10 minutes on QEMU with one thread.
+- On QEMU with 4 threads, OLMoE takes about 2 seconds for each token. It makes 125 of 128 choices like the reference, and all clear ones.
 - The full model needs a 7.3 GB file, so CI runs a small random model through the same code.
 
 ## Evidence
