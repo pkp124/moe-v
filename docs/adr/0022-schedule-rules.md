@@ -8,6 +8,11 @@
 - The tokens choose the experts, so the work of a layer is unknown until routing. After routing, all of it is known.
 - A [survey](../studies/schedule-languages/README.md) of seven MoE frameworks found settings, built-in policies and maps of where experts live. None documents a way for users to write their own rules for sharing out a layer's expert work after routing.
 
+Requirements:
+
+- The design has to scale to 512 cores in one system with HBM.
+- A user can make small changes, such as one core or one processor that runs only one kind of task.
+
 ## Options
 
 | Option | For | Against | Used by |
@@ -45,4 +50,6 @@ flowchart LR
 - There must be a good default, so that people who only bring a model never need a schedule file.
 - A checker has to refuse schedules that name missing cores, leave tasks without a core, or use blocks that don't fit.
 - The schedules compared in ADR 0013 should all be possible without C code for each. That is the test of the first version.
-- The system file and the kernels don't change.
+- Kernels don't change, and the system file still describes hardware only. It has to allow more cores, and HBM as a kind of memory.
+- One task per weight panel is too coarse for 512 cores. In [the layer model](../studies/scheduling/results-many-cores.txt), 128 tokens take 2.24 times the best possible time, and 1.04 times if each panel is cut in four. Schedules must be able to split panels between cores.
+- One shared list, built by one core, has to become one that many cores can share and build together.

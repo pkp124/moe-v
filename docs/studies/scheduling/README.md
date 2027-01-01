@@ -6,6 +6,8 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | --- | --- |
 | `layer_model.py` | Models one OLMoE layer on 8 + 8 cores. `python3 layer_model.py` needs NumPy and takes about a minute |
 | `results-model.txt` | Its output |
+| `many_cores.py` | Uses the model for up to 512 cores with HBM, to see how small tasks must be. Takes about 10 seconds |
+| `results-many-cores.txt` | Its output |
 | `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |

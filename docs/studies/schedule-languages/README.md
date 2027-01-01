@@ -67,7 +67,7 @@ flowchart LR
 | Kind of control | Example | What is known about its value | Suggested |
 | --- | --- | --- | --- |
 | Cut by weights | Block size | Large. In the layer model, whole experts take 2.5 times as long as weight panels | First version |
-| Cut by tokens | Splitting a very busy expert | No gain in the layer model, and its weights are read again | Later, if experts get much busier |
+| Split into smaller tasks | A panel cut by tokens or by depth, for several cores | No gain on 16 cores. On 512 cores, whole panels take [twice as long as needed](../scheduling/results-many-cores.txt) in the model | First version |
 | Place | Busy experts on wide cores | Large if done badly. A fixed split by core speed takes 34% longer than the shared list | First version, as a preference that idle cores may ignore |
 | Order | Narrow cores start with the small tasks | Small: 3% to 5% | First version |
 | Fetch | Blocks copied ahead into a scratchpad | Large in the model, but the copying is not built yet | First version in the file, useful once scratchpads work |
