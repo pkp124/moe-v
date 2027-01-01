@@ -54,6 +54,9 @@ function(moev_add_firmware_test name)
     add_executable(${target} ${name}.c)
     target_link_libraries(${target} PRIVATE moev_system_${system} MoeV::kernels
                                             moev_compile_options)
+    if(MOEV_TRACE_BYTES)
+      moev_add_trace_buffer(${target} ${MOEV_TRACE_BYTES})
+    endif()
     set_target_properties(${target} PROPERTIES SUFFIX ".elf" LINK_DEPENDS
                                                "${CMAKE_CURRENT_SOURCE_DIR}/firmware.ld")
     if(BUILD_TESTING AND MOEV_GEM5)

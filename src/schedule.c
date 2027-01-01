@@ -1,5 +1,7 @@
 #include "moev/schedule.h"
 
+#include "moev/trace.h"
+
 #include <stdalign.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -283,7 +285,11 @@ static bool start_task(const moev_run *run, const moev_task *task, uint32_t hart
     if (task->stage == MOEV_DOWN) {
         /* Acquire pairs with the release below: the results of the gate and up
          * tasks are visible once the counter reads 0. */
-        while (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
+        if (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
+            MOEV_TRACE_BEGIN(hart, WAIT_EXPERT, task->expert);
+            while (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
+            }
+            MOEV_TRACE_END(hart, WAIT_EXPERT);
         }
     }
     return true;
@@ -350,6 +356,11 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
     bool more = true;
     bool runs = false; /* the task that the hart is working on */
 
+    /* Looks only once whether the hart is recorded. The weights push most other data out
+     * of the caches, so looking again would cost about 1% of the time. */
+    const uint32_t traced = moev_trace_is_on(hart) ? hart : MOEV_MAX_WORKERS;
+    MOEV_TRACE_BEGIN(traced, RUN, run->num_tasks);
+
     for (;;) {
         while (more && count <= blocks_ahead) {
             more = next_block(run, hart, &newest);
@@ -358,27 +369,37 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
             }
             /* A block that runs right away gains nothing from a fetch. */
             if (count > 0 && worker->fetch) {
+                MOEV_TRACE_BEGIN(traced, FETCH, newest.bytes);
                 worker->fetch((const char *) newest.task->weights + newest.offset, newest.bytes);
+                MOEV_TRACE_END(traced, FETCH);
             }
             blocks[(first + count++) % (MOEV_MAX_BLOCKS_AHEAD + 1)] = newest;
         }
         if (count == 0) {
-            return;
+            break;
         }
 
         const moev_block *block = &blocks[first];
         if (block->done == 0) {
             runs = start_task(run, block->task, hart);
+            if (runs) {
+                MOEV_TRACE_BEGIN(traced, TASK, (uint64_t) (block->task - run->tasks),
+                                 block->task->expert, block->task->stage, block->task->tokens);
+            }
         }
         if (runs) {
+            MOEV_TRACE_BEGIN(traced, BLOCK, block->offset, block->bytes);
             run->run_block(block, hart, run->context);
+            MOEV_TRACE_END(traced, BLOCK);
             if (moev_block_is_last(block)) {
+                MOEV_TRACE_END(traced, TASK); /* before down tasks can start */
                 end_task(run, block->task);
             }
         }
         first = (first + 1) % (MOEV_MAX_BLOCKS_AHEAD + 1);
         count--;
     }
+    MOEV_TRACE_END(traced, RUN);
 }
 
 moev_status moev_run_finish(const moev_run *run)

@@ -32,11 +32,12 @@ add_library(MoeV::runtime ALIAS moev_runtime)
 
 target_sources(
   moev_runtime
-  PRIVATE fetch.c schedule.c
+  PRIVATE fetch.c schedule.c trace.c
   PUBLIC FILE_SET HEADERS
          BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
          FILES "${PROJECT_SOURCE_DIR}/include/moev/schedule.h"
-               "${PROJECT_SOURCE_DIR}/include/moev/status.h")
+               "${PROJECT_SOURCE_DIR}/include/moev/status.h"
+               "${PROJECT_SOURCE_DIR}/include/moev/trace.h")
 target_compile_features(moev_runtime PUBLIC c_std_11)
 target_link_libraries(moev_runtime PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")

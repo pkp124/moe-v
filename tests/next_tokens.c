@@ -5,15 +5,19 @@
  * Each line of the input is a text: the number of tokens in its prompt, then all its
  * tokens. The prompt is computed at once, and the others one by one. For each token
  * after the prompt, prints the token that the model chooses, and by how much the score
- * of the given one is above the best other. */
+ * of the given one is above the best other.
+ *
+ * If MOEV_TRACE names a file, records what each thread does and writes it there. */
 #define _POSIX_C_SOURCE 200809L /* open, mmap, getline, posix_memalign, pthread_barrier_t */
 #include "moev/model.h"
+#include "moev/trace.h"
 #include "test_support.h"
 
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 enum { MAX_THREADS = 64 };
@@ -103,6 +107,21 @@ static void run_text(const moev_model *model, const uint32_t *tokens, uint32_t c
     free(cache.memory);
 }
 
+static uint64_t nanoseconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t) now.tv_sec * 1000000000 + (uint64_t) now.tv_nsec;
+}
+
+static void save_trace(const char *path)
+{
+    size_t bytes = (uintptr_t) moev_trace_end - (uintptr_t) moev_trace_begin;
+    FILE *file = fopen(path, "wb");
+    CHECK(file && fwrite(moev_trace_begin, 1, bytes, file) == bytes && fclose(file) == 0,
+          "can't write %s", path);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 3 || argc == 4, "usage: next_tokens FILE THREADS [VLEN] < texts");
@@ -128,6 +147,12 @@ int main(int argc, char **argv)
                              .barrier = wait_for_all};
     CHECK(pthread_barrier_init(&barrier, NULL, threads) == 0, "barrier");
 
+    static const moev_trace_clock clock = {.now = nanoseconds, .ticks_per_second = 1000000000};
+    const char *trace = getenv("MOEV_TRACE");
+    for (uint32_t h = 0; trace && h < threads; h++) {
+        moev_trace_start(&clock, h, threads, moev_hart_vlen());
+    }
+
     char *line = NULL;
     size_t line_bytes = 0;
     while (getline(&line, &line_bytes, stdin) > 0) {
@@ -144,6 +169,9 @@ int main(int argc, char **argv)
         }
         CHECK(prompt >= 1 && prompt < count, "%u tokens with a prompt of %u", count, prompt);
         run_text(&model, tokens, count, prompt);
+    }
+    if (trace) {
+        save_trace(trace);
     }
     free(line);
     free(tokens);

@@ -31,7 +31,7 @@ flowchart LR
 On Ubuntu 24.04:
 
 ```sh
-sudo apt install cmake ninja-build clang gcc-14-riscv64-linux-gnu qemu-user python3-numpy
+sudo apt install cmake ninja-build clang gcc-14-riscv64-linux-gnu qemu-user python3-numpy babeltrace2
 cmake --workflow --preset qemu
 ```
 
@@ -163,6 +163,12 @@ moev_status status = moev_moe_forward(&pass, core); /* on every core */
 The result has the same bits for every schedule, number of cores, vector length and
 target, x86 included. If a value overflows, the status says so. The tests check this with one checksum for each case.
 
+## Trace a run
+
+The runtime and the layers can record what each core does and when, on x86, QEMU and
+gem5. The recording opens in [Perfetto](https://ui.perfetto.dev) and in tools for the
+Common Trace Format. See [docs/tracing.md](docs/tracing.md).
+
 ## Layout
 
 | Path | Contents |
@@ -172,6 +178,6 @@ target, x86 included. If a value overflows, the status says so. The tests check 
 | `systems/` | System descriptions, from one core to two of each VLEN |
 | `firmware/` | Start-up code and the firmware that checks the kernels, the runtime, the layer and the model, and times the kernels |
 | `cmake/` | Toolchain files and the functions that register tests |
-| `tools/` | The scripts that build gem5 and check the links of the guide |
+| `tools/` | The scripts that build gem5, convert recordings and check the links of the guide |
 | `tests/` | Test programs for Linux, run by CTest, and the synthetic model |
 | `site/` | The guide on GitHub Pages: plain HTML, CSS and JavaScript, without a build step. To see it, run `python3 -m http.server -d site` |

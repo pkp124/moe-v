@@ -1,4 +1,5 @@
 include(MoevAddTest)
+include(MoevTrace)
 find_package(Threads REQUIRED)
 
 moev_add_test(panels)
@@ -6,6 +7,13 @@ moev_add_test(kernel_select)
 moev_add_test(panel_i8)
 moev_add_test(schedule)
 target_link_libraries(test_schedule PRIVATE MoeV::runtime Threads::Threads)
+moev_add_test(trace)
+target_link_libraries(test_trace PRIVATE MoeV::runtime)
+moev_add_trace_buffer(test_trace 1000)
+# The same without a buffer.
+add_executable(test_trace_off test_trace.c)
+target_link_libraries(test_trace_off PRIVATE MoeV::kernels MoeV::runtime moev_compile_options)
+add_test(NAME trace_off COMMAND test_trace_off)
 moev_add_test(float_math)
 target_include_directories(test_float_math PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_float_math PRIVATE m)
@@ -65,6 +73,9 @@ target_link_libraries(test_forward PRIVATE MoeV::model moev_small_model Threads:
 
 moev_add_test_executable(next_tokens)
 target_link_libraries(next_tokens PRIVATE MoeV::model Threads::Threads)
+# Takes no memory until it is used.
+set(MOEV_TRACE_BYTES 67108864 CACHE STRING "Trace buffer of next_tokens, in bytes")
+moev_add_trace_buffer(next_tokens ${MOEV_TRACE_BYTES})
 
 # moev_add_reference_test(<name> <weights> <reference> <vlen> [<option>...])
 #
@@ -94,6 +105,27 @@ if(CMAKE_CROSSCOMPILING_EMULATOR)
   endforeach()
 else()
   moev_add_reference_test(reference ${small_reference} 0 ${small_options})
+endif()
+
+# moev_add_recording_test(<name> <vlen>)
+#
+# Records a run of the small model and checks the recording.
+function(moev_add_recording_test name vlen)
+  add_test(NAME ${name}
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_trace.py" --run 3
+                   ${vlen} "${MOEV_SMALL_MODEL}"
+                   ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:next_tokens>)
+  set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  if(vlen)
+    moev_set_test_vlen(${vlen} ${name})
+  endif()
+endfunction()
+if(CMAKE_CROSSCOMPILING_EMULATOR)
+  foreach(vlen IN LISTS MOEV_TEST_VLENS)
+    moev_add_recording_test(record.vlen${vlen} ${vlen})
+  endforeach()
+else()
+  moev_add_recording_test(record 0)
 endif()
 
 set(MOEV_OLMOE "" CACHE FILEPATH "The converted OLMoE-1B-7B, to run it as a test")
