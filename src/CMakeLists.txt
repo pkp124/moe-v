@@ -77,13 +77,13 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
   target_compile_options(moev_attention PRIVATE -march=rv64gc)
 endif()
 
-# A whole model from a weights file.
+# A whole model: loads it from a weights file and runs it.
 add_library(moev_model STATIC)
 add_library(MoeV::model ALIAS moev_model)
 
 target_sources(
   moev_model
-  PRIVATE model.c
+  PRIVATE model.c model_forward.c
   PUBLIC FILE_SET HEADERS
          BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
          FILES "${PROJECT_SOURCE_DIR}/include/moev/model.h")

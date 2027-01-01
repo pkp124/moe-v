@@ -86,7 +86,7 @@ Against double precision with weights that were not quantized, the error on smal
 
 ## Running OLMoE
 
-Step 4 adds the parts around the MoE layer. Attention, normalization and loading the weights file are built. The program around the layers is not:
+Step 4 adds the parts around the MoE layer. `moev_model_forward()` in `moev/model.h` turns token numbers into the next token. It runs a small random model in CI. Running the published OLMoE against its reference is the last part, [issue 11](https://github.com/pkp124/moe-v/issues/11).
 
 ```mermaid
 flowchart LR
@@ -97,6 +97,17 @@ flowchart LR
 ```
 
 The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
+
+Every core calls `moev_model_forward()`. Between the parts, each core takes an equal share of the tokens: it adds the last result to them and normalizes them for the next part. A run has two schedules, because the numbers of the experts mean something else outside the MoE layers:
+
+| Schedule | Its experts are |
+| --- | --- |
+| `moe_schedule` | The experts of the model |
+| `matrix_schedule` | The matrices q, k, v, o and the output matrix, as numbers 0 to 4 |
+
+The keys and values of all layers have one length. It grows only when a whole run succeeds, so a run that fails can be repeated.
+
+The small model has the structure of OLMoE, and its choices are compared with the code of transformers. MoeV makes the same choice in all clear cases, and how far each choice wins differs by at most 0.0011 ([test](../tests/test_reference.py)).
 
 All cores compute attention together, and wait for each other after each step:
 

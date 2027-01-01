@@ -54,7 +54,9 @@ static float *head_values(const moev_attention_pass *pass, size_t head)
 
 size_t moev_attention_cache_bytes(const moev_attention *layer, uint32_t capacity)
 {
-    return layer->width * (row_length(capacity) + capacity) * sizeof(float);
+    size_t used = 0;
+    moev_place(NULL, &used, layer->width * (row_length(capacity) + capacity) * sizeof(float));
+    return used;
 }
 
 /* Divides the workspace, and returns its size. */

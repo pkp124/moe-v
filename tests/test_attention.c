@@ -337,6 +337,16 @@ static void test_refusals(const moev_attention *layer)
     check_refused(&few, attention_x, &moev_default_schedule, MOEV_ERR_FULL, "too few positions");
 }
 
+/* The caches of several layers can follow each other. */
+static void test_cache_bytes(const moev_attention *layer)
+{
+    for (uint32_t capacity = 1; capacity < 70; capacity++) {
+        size_t bytes = moev_attention_cache_bytes(layer, capacity);
+        CHECK(bytes % MOEV_WORKSPACE_ALIGN == 0 && bytes >= 2 * 4 * capacity * layer->width,
+              "%zu bytes for %u tokens", bytes, capacity);
+    }
+}
+
 static void test_full_cache(const moev_attention *layer)
 {
     moev_attention_cache cache = new_cache(layer, 5);
@@ -389,6 +399,7 @@ int main(int argc, char **argv)
     test_accuracy(layer);
     test_out_of_range(layer);
     test_refusals(layer);
+    test_cache_bytes(layer);
     test_full_cache(layer);
     return EXIT_SUCCESS;
 }

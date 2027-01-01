@@ -54,6 +54,33 @@ add_test(NAME load_converted
                  ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:print_model>)
 set_tests_properties(load_converted PROPERTIES TIMEOUT 120)
 
+# The small random model, as a file and as a part of a program.
+include(MoevSmallModel)
+moev_add_small_model()
+
+moev_add_test(forward)
+target_sources(test_forward PRIVATE small_text.c plain_moe.c)
+target_include_directories(test_forward PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(test_forward PRIVATE MoeV::model moev_small_model Threads::Threads)
+
+moev_add_test_executable(next_tokens)
+target_link_libraries(next_tokens PRIVATE MoeV::model Threads::Threads)
+function(moev_add_reference_test name vlen)
+  add_test(NAME ${name}
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_reference.py"
+                   "${MOEV_SMALL_MODEL}" ${vlen} ${CMAKE_CROSSCOMPILING_EMULATOR}
+                   $<TARGET_FILE:next_tokens>)
+  set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+endfunction()
+if(CMAKE_CROSSCOMPILING_EMULATOR)
+  foreach(vlen IN LISTS MOEV_TEST_VLENS)
+    moev_add_reference_test(reference.vlen${vlen} ${vlen})
+    moev_set_test_vlen(${vlen} reference.vlen${vlen})
+  endforeach()
+else()
+  moev_add_reference_test(reference 0)
+endif()
+
 # The converter runs on the host only, so one preset is enough.
 if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")

@@ -65,6 +65,8 @@ The cosine and sine at `[p][i]` are those of the angle p / theta^(2i / head widt
 
 It doesn't look at the weights or the zeros between arrays, because that would read the whole file. To find damage there, compare the SHA-256 that the converter prints.
 
+A loaded model runs with `moev_model_forward()`. `tests/next_tokens.c` is a program that does so for given texts.
+
 ## Making it
 
 ```sh

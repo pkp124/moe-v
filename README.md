@@ -6,7 +6,8 @@ each VLEN has its own kernel.
 
 **Status:** a small model of two MoE layers runs on QEMU and gem5. It gives the same
 bits on one core, on cores with one VLEN and on cores with both. Its weights are
-random. Attention is built and tested on its own, but not yet part of a model. On 16 simulated cores, sharing tasks through one list
+random. So does a small random model with the full structure of OLMoE, which makes the
+same choices as the code of transformers. Running the published OLMoE comes next. On 16 simulated cores, sharing tasks through one list
 takes about half the time of an equal split for a prompt of 128 tokens. The design and
 its reasons are in [docs/design.md](docs/design.md).
 
@@ -29,7 +30,7 @@ flowchart LR
 On Ubuntu 24.04:
 
 ```sh
-sudo apt install cmake ninja-build clang gcc-14-riscv64-linux-gnu qemu-user
+sudo apt install cmake ninja-build clang gcc-14-riscv64-linux-gnu qemu-user python3-numpy
 cmake --workflow --preset qemu
 ```
 
@@ -37,7 +38,7 @@ cmake --workflow --preset qemu
 | --- | --- |
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
-| `host` | Layout, scalar kernel, runtime, MoE layer, attention and synthetic model on your machine, with the address and undefined behaviour sanitizers |
+| `host` | Layout, scalar kernel, runtime, layers and small models on your machine, with the address and undefined behaviour sanitizers |
 | `host-tsan` | The same with the thread sanitizer, which finds data races |
 | `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 
@@ -50,7 +51,7 @@ preset on each pull request.
 
 ### Timing on gem5
 
-The `gem5` preset also needs `lld`, Python 3 and a `gem5.opt` built for RISC-V,
+The `gem5` preset also needs `lld`, Python 3 with NumPy and a `gem5.opt` built for RISC-V,
 version 26.0 or later. `tools/build_gem5.sh` builds the version that CI uses, in
 about an hour.
 
