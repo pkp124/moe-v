@@ -76,3 +76,19 @@ target_link_libraries(moev_attention PUBLIC MoeV::kernels MoeV::runtime
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
   target_compile_options(moev_attention PRIVATE -march=rv64gc)
 endif()
+
+# A whole model from a weights file.
+add_library(moev_model STATIC)
+add_library(MoeV::model ALIAS moev_model)
+
+target_sources(
+  moev_model
+  PRIVATE model.c
+  PUBLIC FILE_SET HEADERS
+         BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
+         FILES "${PROJECT_SOURCE_DIR}/include/moev/model.h")
+target_link_libraries(moev_model PUBLIC MoeV::attention MoeV::moe
+                                 PRIVATE $<BUILD_INTERFACE:moev_compile_options>)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+  target_compile_options(moev_model PRIVATE -march=rv64gc)
+endif()

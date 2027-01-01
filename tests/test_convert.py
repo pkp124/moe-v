@@ -137,9 +137,19 @@ class ConvertTest(unittest.TestCase):
             "rope_parameters": {"rope_type": "linear", "rope_theta": 10000.0},
             "num_experts_per_tok": 0,
             "eos_token_id": [1, 2],
+            "rms_norm_eps": 0.0,
+            "num_hidden_layers": 0,
+            "max_position_embeddings": 0,
+            "num_attention_heads": 0,
+            "intermediate_size": 132105,
         }
-        for name, value in changes.items():
-            with self.subTest(name), self.assertRaises(SystemExit):
+        for name, value in [
+            *changes.items(),
+            ("eos_token_id", 200),
+            ("rms_norm_eps", np.nan),
+            ("num_attention_heads", -6),
+        ]:
+            with self.subTest(name, value=value), self.assertRaises(SystemExit):
                 convert.check(self.model.config | {name: value})
 
     def refuses(self, model, message):
