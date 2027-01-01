@@ -1,6 +1,6 @@
 # What other systems let users schedule
 
-A survey of documentation and papers from 2027-01-01, made to decide the scope of the schedule IR ([issue 16](https://github.com/pkp124/moe-v/issues/16)).
+A survey of documentation and papers from 2027-01-01, made to decide the scope of the schedule IR ([issue 16](https://github.com/pkp124/moe-v/issues/16)). The decision is in [ADR 0022](../../adr/0022-schedule-rules.md).
 
 **None of the MoE frameworks checked here documents a way for users to write their own rule for sharing out a layer's expert work once the tokens have chosen their experts.** They offer settings, built-in policies and maps of where experts live. Scheduling languages do offer full control over tiling, but most fix the plan before the run, when nobody knows yet how many tokens each expert gets.
 
@@ -66,7 +66,8 @@ flowchart LR
 
 | Kind of control | Example | What is known about its value | Suggested |
 | --- | --- | --- | --- |
-| Cut | Block size, or splitting a very busy expert by tokens | Large. In the layer model, whole experts take 2.5 times as long as weight panels | First version |
+| Cut by weights | Block size | Large. In the layer model, whole experts take 2.5 times as long as weight panels | First version |
+| Cut by tokens | Splitting a very busy expert | No gain in the layer model, and its weights are read again | Later, if experts get much busier |
 | Place | Busy experts on wide cores | Large if done badly. A fixed split by core speed takes 34% longer than the shared list | First version, as a preference that idle cores may ignore |
 | Order | Narrow cores start with the small tasks | Small: 3% to 5% | First version |
 | Fetch | Blocks copied ahead into a scratchpad | Large in the model, but the copying is not built yet | First version in the file, useful once scratchpads work |

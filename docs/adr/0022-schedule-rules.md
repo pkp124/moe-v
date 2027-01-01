@@ -1,0 +1,48 @@
+# 0022. Describe schedules with rules that are applied after routing
+
+**Status:** Accepted, 2027-01-01, for the scope. The file format and the C interface are worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16), and nothing is built yet. Builds on [ADR 0015](0015-schedule-separate.md).
+
+## Context
+
+- Users should control how work is cut, placed, ordered and fetched. Today that means changing a C struct, and writing a C function for anything that depends on how busy an expert is.
+- The tokens choose the experts, so the work of a layer is unknown until routing. After routing, all of it is known.
+- A [survey](../studies/schedule-languages/README.md) of seven MoE frameworks found settings, built-in policies and maps of where experts live. None documents a way for users to write their own rules for sharing out a layer's expert work after routing.
+
+## Options
+
+| Option | For | Against | Used by |
+| --- | --- | --- | --- |
+| Settings and named schedules | Least work, and hard to misuse | Every new idea needs C code | vLLM, StarPU |
+| **Rules after routing, plus a C function** | Short, uses the real token counts, and can be checked before a run. The C function covers the rest | Needs a small language and a checker | Mapple's rules on top of Legion |
+| A full language for tasks and data movement | The most freedom, including pipelines between cores | Much more to design, and its extra speed is unproven | STeP |
+| A plan made before the run | Full control of tiling | Doesn't know how many tokens each expert gets | Halide, Timeloop |
+
+## Decision
+
+**A schedule is a file of its own, with rules that are applied after routing. A C function can replace the rules.**
+
+```mermaid
+flowchart LR
+    y["Schedule file<br/>rules"] --> r
+    t["Routing<br/>tokens per expert"] --> r["Apply the rules<br/>to the tasks"]
+    r --> w["Cores take tasks<br/>while running"]
+    f["C function"] -. "instead of rules" .-> w
+```
+
+- The first version covers how work is cut into blocks, placed, ordered and fetched ahead.
+- Pipelining between cores comes later.
+- Schedules still change speed, never results (ADR 0015).
+
+**Why:**
+
+1. **Rules can use what matters.** Token counts decide which tasks are large, and they are only known after routing. Plans made in advance already lost on gem5: a fixed split by core speed took 34% longer than the shared list ([ADR 0013](0013-scheduling.md)).
+2. **They contain the simpler option.** A named schedule is a file with rules.
+3. **They don't rule out the full language.** It can follow if pipelining proves useful.
+
+## Consequences
+
+- The gain is control and portability more than speed. With 128 tokens on 8 + 8 cores, the best schedule tried is 3% faster than the default.
+- There must be a good default, so that people who only bring a model never need a schedule file.
+- A checker has to refuse schedules that name missing cores, leave tasks without a core, or use blocks that don't fit.
+- The schedules compared in ADR 0013 should all be possible without C code for each. That is the test of the first version.
+- The system file and the kernels don't change.
