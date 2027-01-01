@@ -6,7 +6,7 @@
  * without gaps. tools/read_trace.py describes both to CTF tools. */
 struct moev_trace_packet {
     uint32_t magic;
-    uint32_t stream;
+    uint32_t num_harts;    /* so that a reader sees if one is missing */
     uint64_t packet_bits;  /* the whole part */
     uint64_t content_bits; /* up to the end of the last event */
     uint64_t first_time;
@@ -39,6 +39,7 @@ void moev_trace_start(const moev_trace_clock *clock, uint32_t hart, uint32_t num
     uint64_t now = clock->now();
     *packet = (struct moev_trace_packet){
         .magic = 0xc1fc1fc1,
+        .num_harts = num_harts,
         .packet_bits = (uint64_t) bytes * 8,
         .content_bits = sizeof *packet * 8,
         .first_time = now,

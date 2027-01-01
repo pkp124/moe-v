@@ -2,18 +2,21 @@
 
 MoeV can record what each core (hart) does and when. The recording is in the [Common Trace Format](https://diamon.org/ctf/) (CTF), and a tool converts it for [Perfetto](https://ui.perfetto.dev). Reasons are in [ADR 0021](adr/0021-tracing.md).
 
+All commands start in the main folder of the repository.
+
 ## Record
 
 **x86 and QEMU.** `next_tokens` records if `MOEV_TRACE` names a file. This runs the small model with 3 threads, a prompt of 4 tokens and 2 more:
 
 ```sh
-cd build/qemu/tests
-echo "4 30 126 194 115 120 166" | MOEV_TRACE=run.bin \
+cmake --preset qemu && cmake --build --preset qemu
+echo "4 30 126 194 115 120 166" | MOEV_TRACE=build/run.bin \
     QEMU_CPU=rv64,v=true,vext_spec=v1.0,vlen=1024,elen=64 \
-    qemu-riscv64 -L /usr/riscv64-linux-gnu ./next_tokens small.moev 3
+    qemu-riscv64 -L /usr/riscv64-linux-gnu \
+    build/qemu/tests/next_tokens build/qemu/tests/small.moev 3
 ```
 
-On x86, use `build/host/tests` and run `./next_tokens small.moev 3`. Times under QEMU are those of the emulator, and say nothing about a real core.
+On x86, use the `host` preset and run `build/host/tests/next_tokens build/host/tests/small.moev 3`. Times under QEMU are those of the emulator, and say nothing about a real core.
 
 **gem5.** The test `forward_check.1n1w` always records. To record all firmware, give it a buffer:
 
@@ -30,11 +33,11 @@ The recording is `build/gem5/firmware/<test>_<system>.m5out/moev_trace.bin`, als
 ## Look at it
 
 ```sh
-tools/read_trace.py run.bin --perfetto run.json --ctf run-ctf
-babeltrace2 run-ctf
+tools/read_trace.py build/run.bin --perfetto build/run.json --ctf build/run-ctf
+babeltrace2 build/run-ctf
 ```
 
-Open `run.json` with "Open trace file" on [ui.perfetto.dev](https://ui.perfetto.dev). The page reads it in your browser, without uploading it. Keys W, S, A and D zoom and move.
+Open `build/run.json` with "Open trace file" on [ui.perfetto.dev](https://ui.perfetto.dev). The page reads it in your browser, without uploading it. Keys W, S, A and D zoom and move.
 
 Each hart is a row, and work inside other work is drawn below it. All spans and their values are listed in [`trace.h`](../include/moev/trace.h). Tasks are named after their expert and stage. Outside the MoE layers, experts 0 to 4 are the matrices q, k, v, o and the output matrix.
 
@@ -66,4 +69,4 @@ For a new kind of span, add a line to `MOEV_TRACE_SPANS` in `trace.h`. The tool 
 
 ## Size
 
-An event takes 12 bytes, and 4 more for each value. A block takes 32 bytes, and a task 40. The small model takes about 35 kB for each hart in `forward_check.1n1w`. When the part of a hart is full, its later events are counted but not kept, and the tool says how many.
+An event takes 12 bytes, and 4 more for each value. A block takes 32 bytes, and a task 40. The small model takes about 35 kB for each hart in `forward_check.1n1w`. When the part of a hart is full, its later events are counted but not kept, and the tool says how many. The name of its row in Perfetto says so too.

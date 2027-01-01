@@ -71,7 +71,7 @@ void moev_trace_start(const moev_trace_clock *clock, uint32_t hart, uint32_t num
  *   MOEV_TRACE_END(hart, USER);
  *
  * Spans must be nested. The low 32 bits of each value are kept. If the hart is not
- * recorded, the values are not computed. */
+ * recorded, the values are not computed. These two are for C only, not for C++. */
 #define MOEV_TRACE_BEGIN(hart, span, ...)                                                          \
     do {                                                                                           \
         _Static_assert(sizeof((const uint64_t[]){__VA_ARGS__}) ==                                  \

@@ -1,6 +1,6 @@
 # 0021. Record traces in CTF, in a buffer from the linker
 
-**Status:** Proposed
+**Status:** Accepted, 2027-01-01
 
 ## Context
 

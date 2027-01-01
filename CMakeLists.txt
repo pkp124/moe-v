@@ -11,6 +11,7 @@ set(MOEV_SANITIZE "" CACHE STRING "Sanitizers to build with, such as address,und
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(MoevCompileOptions)
+include(MoevTrace)
 
 add_subdirectory(src)
 

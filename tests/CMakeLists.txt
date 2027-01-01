@@ -1,5 +1,4 @@
 include(MoevAddTest)
-include(MoevTrace)
 find_package(Threads REQUIRED)
 
 moev_add_test(panels)
@@ -144,4 +143,6 @@ endif()
 if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")
   add_test(NAME compare COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_compare.py")
+  add_test(NAME read_trace
+           COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_read_trace.py")
 endif()

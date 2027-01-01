@@ -29,7 +29,7 @@ trace {{
     major = 1;
     minor = 8;
     byte_order = le;
-    packet.header := struct {{ uint32_t magic; uint32_t stream_id; }};
+    packet.header := struct {{ uint32_t magic; }};
 }};
 
 env {{ domain = "moev"; }};
@@ -40,8 +40,8 @@ typealias integer {{
 }} := ticks_t;
 
 stream {{
-    id = 0;
     packet.context := struct {{
+        uint32_t num_harts;
         uint64_t packet_size;
         uint64_t content_size;
         ticks_t timestamp_begin;
@@ -71,6 +71,7 @@ class Event:
 @dataclasses.dataclass
 class Hart:
     number: int
+    num_harts: int  # in the run. Some may be missing from the recording
     vlen: int
     ticks_per_second: int
     first_time: int
@@ -114,35 +115,49 @@ def read_events(words, spans):
         at += 3 + count
 
 
+def find_first(data):
+    """The size of a part and the number of harts, from the first hart that recorded."""
+    for at in range(0, len(data) - HEADER.size + 1, 64):
+        magic, num_harts, size, *_, number, _ = HEADER.unpack_from(data, at)
+        if magic != MAGIC:
+            continue
+        # The same bytes can turn up inside events, so the place has to fit as well.
+        if size >= HEADER.size * 8 and size % 512 == 0 and number * (size // 8) == at:
+            if number >= num_harts or num_harts * (size // 8) > len(data):
+                raise BadRecording("the recording is damaged or cut short")
+            return size // 8, num_harts
+        if at == 0:
+            raise BadRecording("the header of hart 0 is damaged")
+    raise BadRecording("nothing was recorded")
+
+
 def read(path):
-    """The harts of a recording."""
+    """The harts that recorded something."""
     data = Path(path).read_bytes()
     spans = read_spans()
+    part, num_harts = find_first(data)
     harts = []
-    at = 0
-    while at + HEADER.size <= len(data):
-        magic, stream, size, content, first, last, lost, ticks, number, vlen = HEADER.unpack_from(
+    for n in range(num_harts):
+        at = n * part
+        magic, total, size, content, first, last, lost, ticks, number, vlen = HEADER.unpack_from(
             data, at
         )
         if magic != MAGIC:
-            break  # bytes that are left when the buffer is divided
+            continue
         if (
-            stream != 0
-            or number != len(harts)
+            (total, size, number) != (num_harts, part * 8, n)
             or ticks == 0
-            or size % 512
             or content % 32
             or not HEADER.size * 8 <= content <= size
-            or at + size // 8 > len(data)
         ):
-            raise BadRecording(f"the header of hart {len(harts)} is damaged")
+            raise BadRecording(f"the header of hart {n} is damaged")
         packet = data[at : at + content // 8]
         words = struct.unpack(f"<{(len(packet) - HEADER.size) // 4}I", packet[HEADER.size :])
         events = list(read_events(words, spans))
-        harts.append(Hart(number, vlen, ticks, first, last, lost, events, packet))
-        at += size // 8
-    if not harts:
-        raise BadRecording("nothing was recorded")
+        times = [first, *(event.time for event in events), last]
+        if times != sorted(times):
+            raise BadRecording(f"hart {n}: time goes back")
+        harts.append(Hart(n, num_harts, vlen, ticks, first, last, lost, events, packet))
     if len({hart.ticks_per_second for hart in harts}) > 1:
         raise BadRecording("the harts have clocks of different speeds")
     return harts
@@ -174,7 +189,7 @@ def metadata(ticks_per_second):
         fields = " ".join(f"{stage if v == 'stage' else 'uint32_t'} {v};" for v in values)
         for number, suffix, body in ((2 * i, "begin", f" {fields} "), (2 * i + 1, "end", "")):
             text += f"\nevent {{\n    name = {name}_{suffix};\n    id = {number};\n"
-            text += f"    stream_id = 0;\n    fields := struct {{{body}}};\n}};\n"
+            text += f"    fields := struct {{{body}}};\n}};\n"
     return text
 
 
@@ -212,6 +227,7 @@ def perfetto_events(harts):
         # Perfetto shows thread 0 as an idle one, so threads are numbered from 1.
         where = {"pid": 1, "tid": hart.number + 1}
         name = f"hart {hart.number}" + (f", VLEN {hart.vlen}" if hart.vlen else "")
+        name += f", {hart.lost_events} events lost" if hart.lost_events else ""
         yield {"ph": "M", **where, "name": "thread_name", "args": {"name": name}}
         yield {"ph": "M", **where, "name": "thread_sort_index", "args": {"sort_index": hart.number}}
         open_spans = 0
@@ -250,6 +266,9 @@ def main():
                 print(f"  {hart.lost_events} later events did not fit in the buffer")
             if unfinished:
                 print(f"  recording ends inside: {' > '.join(unfinished)}")
+        missing = set(range(harts[0].num_harts)) - {hart.number for hart in harts}
+        for number in sorted(missing):
+            print(f"hart {number}: MISSING, it did not start to record")
     except BadRecording as error:
         sys.exit(f"{args.recording}: {error}")
     if args.ctf:

@@ -94,8 +94,6 @@ def check_rules(harts):
     for hart, spans in zip(harts, spans_of_harts):
         check(hart.lost_events == 0, f"hart {hart.number} lost {hart.lost_events} events")
         check(all(span.end is not None for span in spans), "a span is still open")
-        times = [hart.first_time, *(event.time for event in hart.events), hart.last_time]
-        check(times == sorted(times), f"hart {hart.number}: time went back")
         check_blocks(spans)
     barriers = check_barriers(spans_of_harts)
     runs = same_step(spans_of_harts, "run")

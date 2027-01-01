@@ -50,7 +50,7 @@ static void test_full(void)
     time = 0;
     moev_trace_start(&clock, 1, HARTS, 256);
     const uint32_t *words = (const uint32_t *) (const void *) (moev_trace_begin + PART);
-    CHECK(words[0] == 0xc1fc1fc1 && words[1] == 0, "magic");
+    CHECK(words[0] == 0xc1fc1fc1 && words[1] == HARTS, "magic");
     CHECK(word64(words, 2) == PART * 8, "size");
     CHECK(word64(words, 4) == 64 * 8, "a new part is not empty");
     CHECK(word64(words, 12) == 7 && words[14] == 1 && words[15] == 256, "header");

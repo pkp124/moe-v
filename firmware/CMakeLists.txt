@@ -1,5 +1,4 @@
 include(MoevFirmware)
-include(MoevTrace)
 
 set(MOEV_TRACE_BYTES 0 CACHE STRING "Trace buffer of every firmware, in bytes. 0: none")
 
