@@ -67,6 +67,6 @@ Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
 - Tasks are sorted in groups that are equal: one matrix of one expert. Sorting 64 experts means sorting 192 groups instead of 4,096 tasks.
 - Each part of a list has one counter, on its own cache line. A core that only looks whether a part is empty doesn't write to it.
 - All seven schedules that [ADR 0013](0013-scheduling.md) compared can be written as tables.
-- A limit also covers a core's share of routing, normalizing and adding results. Core 0 still makes the task list, whatever its limit.
+- A limit also covers a core's share of routing, normalizing and adding results. Core 0 still makes the task lists and finds the best score of a model, whatever its limit.
 - At least one core must be allowed to do each of these shared jobs, and one the heads of attention. Otherwise the run is refused.
 - A `next_task` function still works, with or without rules. With rules, the runtime reports tasks that it gave to a core that may not run them.

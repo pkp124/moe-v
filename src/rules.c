@@ -243,7 +243,7 @@ static bool holds(const moev_run *run, const struct moev_rules_state *s, const m
     switch (c->fact) {
     case MOEV_FACT_TOKENS:
         return compares(task->tokens, c->compare, c->value);
-    case MOEV_FACT_LOAD:
+    case MOEV_FACT_LOAD: /* no overflow, because a layer refuses 2^32 tokens in all */
         return compares(task->tokens * s->experts_in_use * 100, c->compare,
                         c->value * s->total_tokens);
     case MOEV_FACT_BATCH_TOKENS:
@@ -321,6 +321,10 @@ static bool are_equal(const moev_task *a, const moev_task *b)
 static uint32_t make_groups(const moev_run *run, struct moev_rules_state *s)
 {
     const moev_rules *rules = run->schedule->rules;
+    uint64_t in_use = 0; /* limits that no hart has must not split a list */
+    for (uint32_t h = 0; h < rules->num_harts; h++) {
+        in_use |= (uint64_t) 1 << rules->harts[h].only;
+    }
     const moev_task *end = run->tasks + run->num_tasks;
     uint32_t count = 0;
     for (const moev_task *task = run->tasks, *next; task < end; task = next) {
@@ -334,7 +338,7 @@ static uint32_t make_groups(const moev_run *run, struct moev_rules_state *s)
             .first = task,
             .count = (uint32_t) (next - task),
             .list = list_of(run, s, task),
-            .who = who,
+            .who = who & in_use,
         };
     }
     return count;

@@ -73,6 +73,7 @@ moev_add_test(forward)
 target_sources(test_forward PRIVATE rules_fixture.c small_text.c plain_moe.c)
 target_include_directories(test_forward PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_forward PRIVATE MoeV::model moev_small_model Threads::Threads)
+moev_add_trace_buffer(test_forward 4194304)
 
 moev_add_test_executable(next_tokens)
 target_link_libraries(next_tokens PRIVATE MoeV::model Threads::Threads)

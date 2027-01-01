@@ -85,7 +85,7 @@ flowchart LR
     o["Limits: kinds of work and<br/>experts for a core"] --> w
 ```
 
-A limit holds even if the core has nothing else to do. A core that is limited to down tasks also routes no tokens and adds no results. There are two exceptions: core 0 always makes the task list, and the core that finishes an expert's last gate or up task prepares its down tasks. Rules are C tables, checked before every run. See [schedule.h](../include/moev/schedule.h) and [ADR 0022](adr/0022-schedule-rules.md).
+A limit holds even if the core has nothing else to do. A core that is limited to down tasks also routes no tokens and adds no results. Some work is not covered by limits. Core 0 makes the task lists, and in a whole model it also quantizes the input of the output matrix and finds the best score. The core that finishes an expert's last gate or up task prepares its down tasks. Rules are C tables, checked before every run. See [schedule.h](../include/moev/schedule.h) and [ADR 0022](adr/0022-schedule-rules.md).
 
 **The same bits everywhere.** The layer gives the same bits for every schedule, VLEN and target:
 
@@ -110,12 +110,14 @@ flowchart LR
 
 The attention matrices and the output layer are int8 and share the kernels and the task list of the experts. The rest is float, with square roots as the only new operation. See [ADR 0020](adr/0020-olmoe-outside-experts.md) and [the weights file](weights-file.md).
 
-Every core calls `moev_model_forward()`. Between the parts, each core takes an equal share of the tokens: it adds the last result to them and normalizes them for the next part. A run has two schedules, because the numbers of the experts mean something else outside the MoE layers:
+Every core calls `moev_model_forward()`. Between the parts, each core takes an equal share of the tokens, unless a rule excludes it: it adds the last result to them and normalizes them for the next part. A run has two schedules, because the numbers of the experts mean something else outside the MoE layers:
 
 | Schedule | Its experts are |
 | --- | --- |
 | `moe_schedule` | The experts of the model |
-| `matrix_schedule` | The matrices q, k, v, o and the output matrix, as numbers 0 to 4. Rules name them by kind instead |
+| `matrix_schedule` | The matrices q, k, v, o and the output matrix, as numbers 0 to 4. Rules name them by kind instead. This schedule also covers the work between the parts |
+
+A limit in one schedule doesn't count for the other. To keep a core to one kind of work, limit it in both.
 
 The keys and values of all layers have one length. It grows only when a whole run succeeds, so a run that fails can be repeated.
 
@@ -132,7 +134,7 @@ flowchart LR
 | --- | --- |
 | Double border | Panels of the matrices, from the shared list. A schedule sees q, k, v and o as the experts 0 to 3 |
 | Round | The next head of the next token, from a counter |
-| Other steps | Equal shares of the tokens. Keys and values are stored by head, so that cores also share a single token |
+| Other steps | Equal shares of the tokens, for cores that may do them. Keys and values are stored by head, so that cores also share a single token |
 
 Attention gives the same bits for every schedule and target, and for any number of tokens at once. Against double precision with weights that were not quantized, the error on a small random layer is 1.2%.
 

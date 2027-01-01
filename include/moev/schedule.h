@@ -144,7 +144,12 @@ typedef struct {
     bool from_back; /* takes the last tasks first */
 } moev_take;
 
-/* A limit on what a hart may run, even if it has nothing else to do. */
+/* A limit on what a hart may run, even if it has nothing else to do. Tasks of a list
+ * that fewer harts may run are handed out first, and the order of the list holds among
+ * tasks that the same harts may run.
+ *
+ * Hart 0 does some work on its own, whatever its limit: it makes the lists of tasks,
+ * and quantizes the input of the output matrix and finds the best score. */
 typedef struct {
     uint32_t kinds;        /* bit k: kind k. 0: all kinds */
     uint32_t first_expert; /* matrices that belong to no expert are not limited by these */
@@ -254,7 +259,8 @@ struct moev_run {
     struct moev_run_state *state;
 };
 
-/* Memory that moev_run_init() needs, aligned to MOEV_WORKSPACE_ALIGN. */
+/* Memory that moev_run_init() needs, aligned to MOEV_WORKSPACE_ALIGN. Enough for any
+ * schedule, and most of it is only used with rules. */
 size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32_t num_workers);
 
 /* Checks the schedule and puts the tasks in order. If it does not return

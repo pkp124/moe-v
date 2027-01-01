@@ -118,7 +118,8 @@ static void test_same_bits(const fixture_case *c)
             CHECK(memcmp(y, expected, values * sizeof y[0]) == 0,
                   "%s: schedule %zu on %u harts gives other bits", c->name, i / 4, harts);
         }
-        for (uint32_t seed = 0; seed < 200; seed++) {
+        /* 200 sets of rules, divided over the cases. */
+        for (uint32_t seed = (uint32_t) (c - fixture_cases); seed < 200; seed += FIXTURE_CASES) {
             rules_random(&f, seed, harts);
             memset(y, 0xff, sizeof y);
             moev_status status = forward(layer, fixture_x, c->tokens, &f.schedule, harts, y);

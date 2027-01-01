@@ -70,7 +70,11 @@ typedef struct {
     /* The experts of the first are those of the model. For the second they are the
      * matrices q, k, v, o and the output matrix, so 0 to 4. It goes through several
      * lists of tasks in a run, and a next_task of your own has to start again for
-     * each. That also holds for the first, with one list for each layer. */
+     * each. That also holds for the first, with one list for each layer.
+     *
+     * A limit in the rules of one schedule doesn't count for the other. The second also
+     * covers the work between the parts of the model. To keep a hart to one kind of
+     * work, limit it in both. */
     const moev_schedule *moe_schedule;
     const moev_schedule *matrix_schedule;
     const moev_worker *workers; /* indexed by hart */

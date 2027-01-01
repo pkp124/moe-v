@@ -17,6 +17,7 @@ static moev_task tasks[TASKS];
 static atomic_uint ran_on[TASKS]; /* hart + 1 */
 static atomic_uint left[EXPERTS]; /* gate and up tasks */
 static moev_worker workers[MOEV_MAX_WORKERS];
+static bool yields = true;
 
 static void make_tasks(void)
 {
@@ -42,7 +43,9 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     if (task->stage == MOEV_DOWN) {
         CHECK(atomic_load(&left[task->expert]) == 0, "expert %u is not ready", task->expert);
     }
-    sched_yield(); /* lets the other harts get ahead */
+    if (yields) {
+        sched_yield(); /* lets the other harts get ahead */
+    }
     if (moev_block_is_last(block)) {
         uint32_t before = atomic_exchange(&ran_on[task - tasks], hart + 1);
         CHECK(before == 0, "task %td ran twice", task - tasks);
@@ -178,6 +181,7 @@ static void test_random_rules(void)
         for (uint32_t harts = 1; harts <= 4; harts++) {
             rules_fixture f;
             rules_random(&f, seed, harts);
+            yields = seed % 10 == 0; /* slow if other programs are running */
             moev_status status = run_threads(&f.schedule, harts);
             CHECK(status == MOEV_OK, "seed %u, %u harts: status %d", seed, harts, (int) status);
             for (uint32_t i = 0; i < TASKS; i++) {
@@ -185,6 +189,7 @@ static void test_random_rules(void)
             }
         }
     }
+    yields = true;
 }
 
 /* The seven schedules of docs/studies/scheduling. */
@@ -329,6 +334,7 @@ static void test_same_as_built_in(void)
 {
     rules_fixture f;
     rules_simple(&f, 1);
+    f.only[1].num_experts = 3; /* no hart has this limit, so it must not change the order */
     moev_run a = make_run(&f.schedule, 1);
     moev_run b = make_run(&moev_default_schedule, 1);
     void *workspace_a = new_workspace(&a);

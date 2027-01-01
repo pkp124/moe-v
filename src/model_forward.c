@@ -104,8 +104,10 @@ static moev_status begin(moev_model_pass *pass)
             return MOEV_ERR_TOKEN;
         }
     }
-    /* The other schedule is checked by the first MoE layer. */
     moev_status status = moev_schedule_check(pass->matrix_schedule, pass->num_workers);
+    if (status == MOEV_OK) {
+        status = moev_schedule_check(pass->moe_schedule, pass->num_workers);
+    }
     if (status != MOEV_OK) {
         return status;
     }
