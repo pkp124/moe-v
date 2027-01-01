@@ -1,4 +1,4 @@
-/* Loads weights files that were made here, whole and damaged. The address
+/* Loads weights files that were made here, whole and damaged, and runs the whole ones. The address
  * sanitizer sees every read outside a file. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign */
 #include "moev/model.h"
@@ -17,6 +17,7 @@ static const sizes shapes[] = {
     {2, 1, 1, 1, 1, 1, 1, 1, 0}, /* the smallest there is */
     {12, 70, 2, 3, 3, 2, 65, 5, 64},
     {128, 64, 1, 2, 2, 2, 128, 7, 3},
+    {2, 1, 2, 1, 1, 1, 2000, 300, 0}, /* little but words and positions */
 };
 enum { SHAPES = sizeof shapes / sizeof shapes[0] };
 
@@ -143,6 +144,59 @@ static moev_status load(const uint8_t *file, size_t bytes)
     return status;
 }
 
+static void no_wait(void *context)
+{
+    (void) context;
+}
+
+/* Every model that loads can also run, whatever its sizes are. All weights are zero,
+ * and so are the scores. The address sanitizer sees whether the memory is enough. */
+static void test_runs(const sizes *shape)
+{
+    size_t bytes = bytes_of(shape);
+    uint8_t *file = allocate(bytes);
+    make_header(file, shape, bytes);
+    void *layers = malloc(moev_model_memory_bytes(file, bytes));
+    moev_model model;
+    CHECK(moev_model_load(file, bytes, layers, &model) == MOEV_OK, "%zu bytes", bytes);
+
+    uint32_t *tokens = calloc(model.positions, sizeof *tokens);
+    float *scores = malloc(model.words * sizeof *scores);
+    moev_worker worker = {.fast_bytes = 1 << 14, .fetch = moev_fetch_to_cache};
+    for (uint32_t capacity = 1; capacity <= model.positions; capacity = capacity * 3 / 2 + 1) {
+        moev_attention_cache cache = {
+            .memory = (float *) (void *) allocate(moev_model_cache_bytes(&model, capacity)),
+            .capacity = capacity};
+        moev_model_pass pass = {
+            .model = &model,
+            .cache = &cache,
+            .tokens = tokens,
+            .scores = scores,
+            .moe_schedule = &moev_default_schedule,
+            .matrix_schedule = &moev_default_schedule,
+            .workers = &worker,
+            .num_workers = 1,
+            .barrier = no_wait,
+        };
+        const uint32_t parts[] = {(capacity + 1) / 2, capacity / 2};
+        for (int i = 0; i < 2 && parts[i] > 0; i++) {
+            pass.num_tokens = parts[i];
+            pass.workspace = allocate(moev_model_workspace_bytes(&model, parts[i], capacity, 1));
+            moev_status status = moev_model_forward(&pass, 0);
+            CHECK(status == MOEV_OK, "width %zu, room for %u tokens: status %d", model.width,
+                  capacity, (int) status);
+            CHECK(pass.next == 0 && scores[0] == 0.0f, "token %u", pass.next);
+            free(pass.workspace);
+        }
+        CHECK(cache.length == capacity, "length %u", cache.length);
+        free(cache.memory);
+    }
+    free(scores);
+    free(tokens);
+    free(layers);
+    free(file);
+}
+
 static void test_whole_and_cut(const sizes *shape)
 {
     size_t bytes = bytes_of(shape);
@@ -247,6 +301,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < SHAPES; i++) {
         test_whole_and_cut(&shapes[i]);
         test_damaged_header(&shapes[i]);
+        test_runs(&shapes[i]);
     }
     test_endless();
     test_refused_sizes();

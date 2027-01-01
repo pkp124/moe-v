@@ -81,6 +81,8 @@ typedef struct {
     struct moev_attention_state *state;
 } moev_attention_pass;
 
+/* Memory for a cache of `capacity` tokens. A multiple of MOEV_WORKSPACE_ALIGN, so
+ * that the caches of several layers can follow each other. */
 size_t moev_attention_cache_bytes(const moev_attention *layer, uint32_t capacity);
 
 /* Memory for the workspace, with a cache of `capacity` tokens. */

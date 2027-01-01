@@ -225,6 +225,7 @@ moev_status moev_model_forward(moev_model_pass *pass, uint32_t hart)
         if (hart == 0) {
             prepare_attention(pass, i);
         }
+        /* The parts begin with a wait of their own, but don't promise it. */
         wait_for_all(pass);
         moev_status status = moev_attention_forward(&s->attention, hart);
         if (status == MOEV_OK) {

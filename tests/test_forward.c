@@ -176,6 +176,13 @@ static void check_refused(const moev_model *model, moev_model_pass bad, moev_sta
     free(fresh.memory);
 }
 
+/* Leaves out the last task of the output matrix. */
+static const moev_task *next_skips_output(const moev_run *list, void *state, uint32_t hart)
+{
+    const moev_task *task = moev_next_shared(list, state, hart);
+    return task && task->expert == 4 && task == list->list[list->num_tasks - 1] ? NULL : task;
+}
+
 static void test_refusals(const moev_model *model)
 {
     const uint32_t unknown[] = {5, SMALL_WORDS};
@@ -192,6 +199,9 @@ static void test_refusals(const moev_model *model)
         check_refused(model, (moev_model_pass){.num_tokens = 2, .matrix_schedule = &nobody},
                       MOEV_ERR_NO_WORKER, "a matrix without a hart");
     }
+    moev_schedule skips = {.next_task = next_skips_output};
+    check_refused(model, (moev_model_pass){.num_tokens = 2, .matrix_schedule = &skips},
+                  MOEV_ERR_TASKS, "a task of the output matrix was left out");
     static const uint64_t none[8];
     moev_schedule nobody = {.expert_harts = none};
     check_refused(model, (moev_model_pass){.num_tokens = 2, .moe_schedule = &nobody},
