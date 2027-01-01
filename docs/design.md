@@ -86,7 +86,7 @@ Against double precision with weights that were not quantized, the error on smal
 
 ## Running OLMoE
 
-Step 4 adds the parts around the MoE layer. Attention and normalization are built. The weights file and the program around the layers are not:
+Step 4 adds the parts around the MoE layer. Attention, normalization and loading the weights file are built. The program around the layers is not:
 
 ```mermaid
 flowchart LR

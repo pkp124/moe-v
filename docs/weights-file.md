@@ -54,6 +54,17 @@ In this order. A **matrix** is two arrays: its scales, `float[outputs]`, and its
 
 The cosine and sine at `[p][i]` are those of the angle p / theta^(2i / head width). They rotate values i and i + half of a head.
 
+## Loading it
+
+`moev_model_load()` in `moev/model.h` gets the address and the size of a file in memory, which must be aligned to 64 bytes. It reads only the header and sets pointers into the file, so a large model loads as fast as a small one. The caller provides a little memory that describes the layers and experts: about 100 kB for OLMoE.
+
+| Result | When |
+| --- | --- |
+| `MOEV_ERR_FILE` | The first characters, version, panel width or a zero field are wrong, or the arrays don't end exactly where the file ends |
+| `MOEV_ERR_SHAPE` | The sizes don't make a model: one is 0 or too large, `width` can't be divided into pairs for each head, or the end token isn't in the vocabulary |
+
+It doesn't look at the weights, because that would read the whole file. To find damage there, compare the SHA-256 that the converter prints.
+
 ## Making it
 
 ```sh

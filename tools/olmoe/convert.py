@@ -18,6 +18,7 @@ VERSION = 1
 HEADER = struct.Struct("<8sII10If4xQ")
 ALIGN = 64
 PANEL_COLS = 64
+MAX_INPUTS = 132104  # MOEV_MAX_DEPTH in moev/panels.h
 
 
 class Published:
@@ -122,8 +123,17 @@ def check(config):
         raise SystemExit("hidden_size must be a multiple of twice the number of heads")
     if not 1 <= config["num_experts_per_tok"] <= config["num_experts"]:
         raise SystemExit("num_experts_per_tok must be from 1 to num_experts")
-    if type(config["eos_token_id"]) is not int or not 0 <= config["eos_token_id"] < 2**32:
-        raise SystemExit("eos_token_id must be one token")
+    if type(config["eos_token_id"]) is not int or not (
+        0 <= config["eos_token_id"] < config["vocab_size"]
+    ):
+        raise SystemExit("eos_token_id must be one token of the vocabulary")
+    if not 1 <= width <= MAX_INPUTS or not 1 <= config["intermediate_size"] <= MAX_INPUTS:
+        raise SystemExit(f"hidden_size and intermediate_size must be from 1 to {MAX_INPUTS}")
+    for name in ("num_hidden_layers", "max_position_embeddings"):
+        if config[name] < 1:
+            raise SystemExit(f"{name} must be at least 1")
+    if not 0 < np.float32(config["rms_norm_eps"]) < np.inf:
+        raise SystemExit("rms_norm_eps must be a number above 0")
 
 
 class Checked:
