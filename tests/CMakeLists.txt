@@ -99,12 +99,17 @@ endif()
 set(MOEV_OLMOE "" CACHE FILEPATH "The converted OLMoE-1B-7B, to run it as a test")
 if(MOEV_OLMOE AND CMAKE_CROSSCOMPILING_EMULATOR)
   foreach(vlen IN ITEMS 256 1024)
-    moev_add_reference_test(olmoe.vlen${vlen} "${MOEV_OLMOE}" olmoe_reference.json ${vlen})
-    set_tests_properties(olmoe.vlen${vlen} PROPERTIES LABELS "olmoe" TIMEOUT 7200 RUN_SERIAL ON)
+    moev_add_reference_test(olmoe.vlen${vlen} "${MOEV_OLMOE}" olmoe_reference.json ${vlen} --save
+                            "${CMAKE_CURRENT_BINARY_DIR}/olmoe${vlen}.txt")
+    set_tests_properties(olmoe.vlen${vlen} PROPERTIES LABELS "olmoe" TIMEOUT 7200 RUN_SERIAL ON
+                                                      FIXTURES_SETUP olmoe_results)
   endforeach()
+  add_test(NAME olmoe.same COMMAND ${CMAKE_COMMAND} -E compare_files olmoe256.txt olmoe1024.txt)
+  set_tests_properties(olmoe.same PROPERTIES LABELS "olmoe" FIXTURES_REQUIRED olmoe_results)
 endif()
 
 # The converter runs on the host only, so one preset is enough.
 if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")
+  add_test(NAME compare COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_compare.py")
 endif()

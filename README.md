@@ -54,7 +54,8 @@ preset on each pull request.
 
 This runs [OLMoE-1B-7B](https://huggingface.co/allenai/OLMoE-1B-7B-0125) with int8
 weights on QEMU and compares its choices with a recorded run. It needs 36 GB of disk, or
-8 GB after the published files are deleted, and about 10 GB of memory.
+8 GB after the published files are deleted, about 10 GB of memory, and Python 3.11 or
+later.
 
 ```sh
 pip install numpy safetensors huggingface_hub

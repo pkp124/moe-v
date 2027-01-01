@@ -10,8 +10,21 @@ differently. See docs/studies/int8-accuracy.
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 from pathlib import Path
+
+
+def read(line):
+    """The chosen token, and by how much the recorded one wins."""
+    try:
+        chosen, margin = line.split()
+        chosen, margin = int(chosen), float(margin)
+    except ValueError:
+        raise SystemExit(f"FAILED: not a result: {line!r}") from None
+    if not math.isfinite(margin):
+        raise SystemExit(f"FAILED: not a number: {line!r}")
+    return chosen, margin
 
 
 def main():
@@ -27,6 +40,7 @@ def main():
     parser.add_argument(
         "--within", type=float, help="most that the margin of any choice may differ"
     )
+    parser.add_argument("--save", help="file for the results, to compare runs with each other")
     args = parser.parse_args()
 
     reference = json.loads(Path(args.reference).read_text())
@@ -39,17 +53,24 @@ def main():
     )
     wanted = [pair for run in runs for pair in zip(run["next"], run["margin"])]
 
+    if not wanted:
+        raise SystemExit("the reference has no choices")
+
     command = [*args.command, args.weights, str(args.threads)] + ([args.vlen] if args.vlen else [])
-    clear = clear_wrong = different = count = 0
+    clear = clear_wrong = different = 0
     largest = 0.0
+    lines = []
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as process:
         process.stdin.write(texts)
         process.stdin.close()
-        for line, (token, recorded) in zip(process.stdout, wanted):
-            chosen, margin = int(line.split()[0]), float(line.split()[1])
-            count += 1
+        for line in process.stdout:
+            lines.append(line)
+            if len(lines) > len(wanted):
+                continue  # to let the program end. It fails below
+            token, recorded = wanted[len(lines) - 1]
+            chosen, margin = read(line)
             same = chosen == token
             is_clear = recorded > clear_margin
             clear += is_clear
@@ -58,9 +79,14 @@ def main():
             largest = max(largest, abs(margin - recorded))
             notes = [] if same else [f"chose {chosen}"]
             notes += ["clear"] if is_clear else []
-            print(f"{count}: {token} by {margin:.6f}, recorded {recorded}", *notes, flush=True)
+            print(f"{len(lines)}: {token} by {margin:.6f}, recorded {recorded}", *notes, flush=True)
+    count = len(lines)
     if process.returncode != 0 or count != len(wanted):
-        raise SystemExit(f"stopped after {count} of {len(wanted)} choices")
+        raise SystemExit(
+            f"FAILED: status {process.returncode}, {count} choices instead of {len(wanted)}"
+        )
+    if args.save:
+        Path(args.save).write_text("".join(lines))
 
     print(f"{clear - clear_wrong} of {clear} clear choices are the same")
     print(f"{count - different} of all {count} are the same")
