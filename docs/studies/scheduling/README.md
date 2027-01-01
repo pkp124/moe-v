@@ -13,6 +13,8 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `policy_model.py` | A faster model with clusters, several memories, and counters that cores queue for. Without those costs it agrees with `layer_model.py` within 2% |
 | `policies.py` | Tries four ideas from load balancers in it, on nine systems. Takes about a minute on 4 cores |
 | `results-policies.txt` | Its output |
+| `validate_policies.py` | Compares the model with gem5 for the seven schedules below, and the default policy with random ones. Takes about a minute on 4 cores |
+| `results-validate-policies.txt` | Its output |
 | `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
@@ -63,4 +65,5 @@ endforeach()
 - The ideal time depends on the speeds from L1, which differ by up to 3% between builds.
 - For kernels that prefetch, the model spreads the DRAM reads over the whole task, but a kernel reads DRAM only in its first pass. It is therefore too optimistic when many cores run a few tokens: 0.58 million cycles for the 8-token case of `fetch_ahead.c` on 8 + 8 cores, against 0.81 on gem5 with space between panels.
 - In `claim_cost.c`, no owner uses its queue while others steal from it, so real stealing costs more than shown.
+- `policy_model.py` orders policies like gem5 if cores can help each other, within 3%. It is much too kind to policies without help: with one token it sees no difference where gem5 measured 26% and 67%.
 - gem5's MinorCPU and cache model are not a real chip. Use the numbers to compare options only.

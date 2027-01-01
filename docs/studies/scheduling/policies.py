@@ -116,10 +116,10 @@ def sticky(job):
             if policy == 'one list':
                 parts = pm.one_list(s, tasks)
             else:
-                queues = [deque() for _ in s.clusters]
+                queues = [deque() for _ in range(2 * len(s.clusters))]
                 for i, t in enumerate(tasks):
                     place = t.expert if policy == 'sticky experts' else t.expert + t.key[2] + 3 * t.stage
-                    queues[place % len(queues)].append(i)
+                    queues[place % len(s.clusters) + len(s.clusters) * (t.stage - 1)].append(i)
                 _, tries = pm.divided(s, tasks, 'cluster', 'nearest')
                 parts = queues, tries
 

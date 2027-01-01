@@ -34,8 +34,8 @@ system	tokens	one list	cluster lists, no help	cluster lists, help any	cluster li
 1 core	1	1.00	1.00	1.00	1.00	1.00	1.00
 1 core	8	1.11	1.11	1.11	1.11	1.11	1.11
 1 core	128	1.01	1.01	1.01	1.01	1.01	1.01
-1 narrow + 1 wide	1	1.00	1.31	1.14	1.14	1.14	1.00
-1 narrow + 1 wide	8	1.19	1.29	1.16	1.16	1.16	1.19
+1 narrow + 1 wide	1	1.00	1.31	1.00	1.00	1.00	1.00
+1 narrow + 1 wide	8	1.19	1.29	1.15	1.15	1.15	1.19
 1 narrow + 1 wide	128	1.02	1.04	1.02	1.02	1.02	1.02
 8 equal	1	1.00	1.00	1.00	1.00	1.00	1.00
 8 equal	8	1.13	1.13	1.13	1.13	1.13	1.13
@@ -43,21 +43,21 @@ system	tokens	one list	cluster lists, no help	cluster lists, help any	cluster li
 8 + 8	1	1.00	1.00	1.00	1.00	1.00	1.00
 8 + 8	8	1.00	1.00	1.00	1.00	1.00	1.00
 8 + 8	128	1.02	1.04	1.02	1.02	1.02	1.02
-14 narrow + 2 matrix units	1	1.04	1.39	1.26	1.26	1.26	1.04
-14 narrow + 2 matrix units	8	1.06	1.28	1.18	1.18	1.18	1.06
+14 narrow + 2 matrix units	1	1.04	1.39	1.04	1.04	1.04	1.04
+14 narrow + 2 matrix units	8	1.06	1.28	1.03	1.03	1.03	1.06
 14 narrow + 2 matrix units	128	1.03	1.04	1.02	1.02	1.02	1.03
 128 mixed, 16 clusters	1	1.00	1.04	1.01	1.01	1.01	1.00
-128 mixed, 16 clusters	8	1.01	1.08	1.00	1.01	1.01	1.01
+128 mixed, 16 clusters	8	1.01	1.08	1.00	1.00	1.00	1.01
 128 mixed, 16 clusters	128	1.02	1.04	1.02	1.02	1.02	1.02
-2 sockets of 64, own memory	1	2.12	2.62	2.38	2.38	1.18	1.21
-2 sockets of 64, own memory	8	1.90	2.26	2.08	2.09	1.07	1.06
-2 sockets of 64, own memory	128	1.06	1.07	1.05	1.05	1.06	1.04
-4 memories, 32 cores each	1	2.84	3.62	3.07	3.13	1.46	1.44
-4 memories, 32 cores each	8	2.84	3.27	3.01	3.03	1.18	1.19
-4 memories, 32 cores each	128	1.17	1.22	1.16	1.16	1.17	1.07
-512 mixed, 64 clusters, HBM	1	1.03	1.06	1.12	1.03	1.03	1.03
-512 mixed, 64 clusters, HBM	8	1.01	1.14	1.04	1.05	1.05	1.01
-512 mixed, 64 clusters, HBM	128	1.05	1.05	1.03	1.03	1.03	1.05
+2 sockets of 64, own memory	1	2.12	2.62	1.83	1.95	1.32	1.32
+2 sockets of 64, own memory	8	1.90	2.26	2.06	2.06	1.09	1.09
+2 sockets of 64, own memory	128	1.06	1.07	1.05	1.05	1.06	1.05
+4 memories, 32 cores each	1	2.84	3.62	2.78	2.83	1.69	1.67
+4 memories, 32 cores each	8	2.84	3.27	3.01	3.02	1.22	1.24
+4 memories, 32 cores each	128	1.17	1.22	1.16	1.16	1.08	1.06
+512 mixed, 64 clusters, HBM	1	1.03	1.06	1.21	1.22	1.22	1.03
+512 mixed, 64 clusters, HBM	8	1.01	1.14	1.03	1.03	1.03	1.01
+512 mixed, 64 clusters, HBM	128	1.05	1.05	1.04	1.05	1.05	1.05
 
 3. Speeds from the table or measured
 system	every 4th core	tokens	one list	core lists, speeds from table	core lists, measured	core lists with help, table	core lists with help, measured
@@ -65,20 +65,20 @@ system	every 4th core	tokens	one list	core lists, speeds from table	core lists, 
 8 + 8	as in table	8	1.00	1.00	1.01	1.00	1.00
 8 + 8	as in table	128	1.02	1.04	1.02	1.02	1.02
 8 + 8	half speed	1	1.00	1.00	1.00	1.00	1.00
-8 + 8	half speed	8	1.00	1.01	1.01	1.00	1.00
-8 + 8	half speed	128	1.02	1.82	1.03	1.30	1.02
-128 mixed, 16 clusters	as in table	1	1.00	1.10	1.02	1.08	1.04
-128 mixed, 16 clusters	as in table	8	1.00	1.20	1.13	1.04	1.02
-128 mixed, 16 clusters	as in table	128	1.02	1.06	1.05	1.04	1.03
-128 mixed, 16 clusters	half speed	1	1.01	1.79	1.06	1.41	1.06
-128 mixed, 16 clusters	half speed	8	1.03	1.87	1.38	1.36	1.10
-128 mixed, 16 clusters	half speed	128	1.03	1.84	1.05	1.38	1.03
+8 + 8	half speed	8	1.00	1.01	1.02	1.00	1.00
+8 + 8	half speed	128	1.02	1.82	1.03	1.02	1.02
+128 mixed, 16 clusters	as in table	1	1.00	1.10	1.02	1.12	1.12
+128 mixed, 16 clusters	as in table	8	1.00	1.20	1.13	1.02	1.02
+128 mixed, 16 clusters	as in table	128	1.02	1.06	1.05	1.03	1.03
+128 mixed, 16 clusters	half speed	1	1.01	1.79	1.06	1.16	1.12
+128 mixed, 16 clusters	half speed	8	1.03	1.87	1.37	1.07	1.06
+128 mixed, 16 clusters	half speed	128	1.03	1.84	1.05	1.04	1.04
 
 4. One token, 8 clusters of 8. Time / time without reuse (weights found in fast memory)
 fast memory / all weights	one list	sticky experts	sticky panels
-0.01	1.00 (0%)	1.01 (0%)	1.00 (0%)
-0.05	1.00 (0%)	1.01 (0%)	1.00 (0%)
-0.1	1.00 (0%)	1.01 (0%)	1.00 (0%)
-0.2	0.87 (18%)	0.92 (8%)	0.85 (22%)
-0.5	0.69 (55%)	0.77 (26%)	0.65 (65%)
-1.0	0.61 (86%)	0.68 (46%)	0.60 (98%)
+0.01	1.00 (0%)	1.00 (0%)	1.00 (0%)
+0.05	1.00 (0%)	1.00 (0%)	1.00 (0%)
+0.1	1.00 (0%)	1.00 (0%)	1.00 (0%)
+0.2	0.87 (18%)	0.92 (9%)	0.85 (22%)
+0.5	0.69 (55%)	0.75 (28%)	0.66 (65%)
+1.0	0.61 (86%)	0.65 (47%)	0.61 (98%)

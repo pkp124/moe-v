@@ -73,8 +73,9 @@ def make_tasks(counts, system, cut, order, homes=1):
     return out
 
 
-def run(system, tasks, parts, speed_of=None, cached=None, log=None):
+def run(system, tasks, parts, cached=None, log=None, from_back=()):
     """parts: [deque of task numbers] and for each core the order of parts to try.
+    Cores in from_back take the last task of a part.
     cached(w, task) -> True if the weights are in the core's fast memory. Returns the time."""
     queues, tries = parts
     left = {}
@@ -150,7 +151,7 @@ def run(system, tasks, parts, speed_of=None, cached=None, log=None):
                 cost = NEAR if part_cluster.get(p, system.cluster[w]) == system.cluster[w] else FAR
                 if queues[p]:
                     free_at[p] = max(free_at[p], now) + SERVE
-                    current[w] = queues[p].popleft()
+                    current[w] = queues[p].pop() if w in from_back else queues[p].popleft()
                     push(max(free_at[p], t + cost), 'begin', w)
                     break
                 t += cost                              # looks at an empty part once
@@ -184,7 +185,7 @@ def divided(system, tasks, per, help_, weight=None, by_home=False, rng=None):
     speed = np.zeros(n)
     for w in range(system.cores):
         speed[owner[w]] += weight[w] if weight is not None else system.table(w)
-    queues = [deque() for _ in range(n)]
+    queues = [deque() for _ in range(2 * n)]           # like the runtime: gate and up of all parts, then down
     for stage in (1, 2):
         load = np.zeros(n)
         for i, t in enumerate(tasks):
@@ -194,8 +195,8 @@ def divided(system, tasks, per, help_, weight=None, by_home=False, rng=None):
                     cost[np.array(domain_of) != t.home] = np.inf
                 p = int(np.argmin(cost))
                 load[p] += t.macs
-                queues[p].append(i)
-    tries = {'cluster': dict(enumerate(cluster_of))}
+                queues[p + n * (stage - 1)].append(i)
+    tries = {'cluster': {p: cluster_of[p % n] for p in range(2 * n)}}
     for w in range(system.cores):
         mine = owner[w]
         others = []
@@ -204,7 +205,7 @@ def divided(system, tasks, per, help_, weight=None, by_home=False, rng=None):
                             key=lambda p: (domain_of[p] != system.domain[w], cluster_of[p] != system.cluster[w], (p - mine) % n))
         elif help_ == 'any':
             others = [int(p) for p in rng.permutation(n) if p != mine]
-        tries[w] = [mine] + others
+        tries[w] = [mine] + others + [p + n for p in [mine] + others]
     return queues, tries
 
 

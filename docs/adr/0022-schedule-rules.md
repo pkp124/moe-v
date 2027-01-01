@@ -24,7 +24,7 @@ Requirements:
 
 ## Decision
 
-**A schedule is a file of its own, with rules that are applied after routing. A C function can replace the rules.**
+**A schedule is a file of its own, called a schedule policy, with rules that are applied after routing. A C function can replace the rules.**
 
 ```mermaid
 flowchart LR

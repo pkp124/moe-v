@@ -1,6 +1,6 @@
 # What other systems let users schedule
 
-A survey of documentation and papers from 2027-01-01, made to decide the scope of the schedule IR ([issue 16](https://github.com/pkp124/moe-v/issues/16)). The decision is in [ADR 0022](../../adr/0022-schedule-rules.md).
+A survey of documentation and papers from 2027-01-01, made to decide the scope of schedule policies, first called the schedule IR ([issue 16](https://github.com/pkp124/moe-v/issues/16)). The decision is in [ADR 0022](../../adr/0022-schedule-rules.md).
 
 **None of the MoE frameworks checked here documents a way for users to write their own rule for sharing out a layer's expert work once the tokens have chosen their experts.** They offer settings, built-in policies and maps of where experts live. Scheduling languages do offer full control over tiling, but most fix the plan before the run, when nobody knows yet how many tokens each expert gets.
 
