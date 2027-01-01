@@ -1,0 +1,14 @@
+# Sizes from the published config.json on huggingface.co, read on 2027-01-02. hidden: of one
+# expert. Attention is simplified to its matrices. Batches of tokens are drawn in coverage.py.
+olmoe-1b-7b:        { width: 2048, layers: 16, experts: 64,  chosen: 8,  hidden: 1024 }
+granite-3.1-1b:     { width: 1024, layers: 24, experts: 32,  chosen: 8,  hidden: 512 }
+mixtral-8x7b:       { width: 4096, layers: 32, experts: 8,   chosen: 2,  hidden: 14336 }
+qwen1.5-moe:        { width: 2048, layers: 24, experts: 60,  chosen: 4,  hidden: 1408, shared: 5632 }
+qwen3-30b-a3b:      { width: 2048, layers: 48, experts: 128, chosen: 8,  hidden: 768 }
+gpt-oss-120b:       { width: 2880, layers: 36, experts: 128, chosen: 4,  hidden: 2880 }
+llama-4-scout:      { width: 5120, layers: 48, experts: 16,  chosen: 1,  hidden: 8192, shared: 8192 }
+deepseek-v3:        { width: 7168, layers: 61, experts: 256, chosen: 8,  hidden: 2048, shared: 2048, dense: 18432, dense_layers: 3, attention: [q_a, q_b, kv_a, kv_b, o] }
+qwen3-next-80b:     { width: 2048, layers: 48, experts: 512, chosen: 10, hidden: 512, shared: 512, mixer: linear attention }
+jamba:              { width: 4096, layers: 32, experts: 16,  chosen: 2,  hidden: 14336, dense: 14336, dense_layers: 16, mixer: mamba }
+arctic:             { width: 7168, layers: 35, experts: 128, chosen: 2,  hidden: 4864, shared: 7168 }  # a dense part next to the experts
+dense-model:        { width: 4096, layers: 32, dense: 14336, dense_layers: 32 }  # no experts at all

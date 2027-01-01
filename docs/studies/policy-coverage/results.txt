@@ -1,0 +1,104 @@
+19 policies, 12 models, 12 systems, 2 batch sizes, 2 layers: 10944 cases
+{'yes': 8140, 'no effect': 2804}
+
+x: does what it means in at least one case. .: never has an effect. R: refused. !: wrong
+
+Policies on systems (all models together)
+
+                              one core
+                                 1 narrow + 1 wide
+                                    4 equal
+                                       8 narrow + 8 wide
+                                          little mid big
+                                             14 + 2 matrix units
+                                                16 clusters of 8
+                                                   scratchpads and DMA
+                                                      two sockets
+                                                         four memories
+                                                            mixed sockets
+                                                               512 cores
+one_list                      x  x  x  x  x  x  x  x  x  x  x  x  
+balanced                      .  .  .  .  .  .  .  .  x  x  x  .  
+largest_first                 x  x  x  x  x  x  x  x  x  x  x  x  
+guided                        .  x  x  x  x  x  x  x  x  x  x  x  
+two_ends                      .  x  .  x  x  x  x  .  .  .  x  x  
+fixed_by_work                 .  x  x  x  x  x  x  x  x  x  x  x  
+fixed_by_expert               .  x  x  x  x  x  x  x  x  x  x  x  
+work_stealing                 x  x  x  x  x  x  x  x  x  x  x  x  
+cluster_per_expert            .  x  .  x  x  x  x  x  x  x  x  x  
+busy_to_fast                  .  x  .  x  x  x  x  .  .  .  x  x  
+busy_only_on_fast             .  x  .  x  x  x  x  .  .  .  x  x  
+near_then_busy                .  .  .  .  .  .  .  .  x  x  x  .  
+helper_core                   .  .  x  x  x  x  x  x  x  x  x  x  
+down_only_core                .  x  x  x  x  x  x  x  x  x  x  x  
+attention_cluster             .  x  .  x  x  .  x  x  x  x  x  x  
+prompt_and_token              x  x  x  x  x  x  x  x  x  x  x  x  
+shared_cut_finer              x  x  x  x  x  x  x  x  x  x  x  x  
+few_cores_when_memory_limits  .  .  x  x  x  x  x  x  x  x  x  x  
+early_layers_apart            x  x  x  x  x  x  x  x  x  x  x  x  
+
+Policies on models (all systems together)
+
+                              olmoe-1b-7b
+                                 granite-3.1-1b
+                                    mixtral-8x7b
+                                       qwen1.5-moe
+                                          qwen3-30b-a3b
+                                             gpt-oss-120b
+                                                llama-4-scout
+                                                   deepseek-v3
+                                                      qwen3-next-80b
+                                                         jamba
+                                                            arctic
+                                                               dense-model
+one_list                      x  x  x  x  x  x  x  x  x  x  x  x  
+balanced                      x  x  x  x  x  x  x  x  x  x  x  x  
+largest_first                 x  x  x  x  x  x  x  x  x  x  x  x  
+guided                        x  x  x  x  x  x  x  x  x  x  x  x  
+two_ends                      x  x  x  x  x  x  x  x  x  x  x  x  
+fixed_by_work                 x  x  x  x  x  x  x  x  x  x  x  x  
+fixed_by_expert               x  x  x  x  x  x  x  x  x  x  x  .  
+work_stealing                 x  x  x  x  x  x  x  x  x  x  x  x  
+cluster_per_expert            x  x  x  x  x  x  x  x  x  x  x  .  
+busy_to_fast                  x  x  x  x  x  x  x  x  x  x  x  .  
+busy_only_on_fast             x  x  x  x  x  x  x  x  x  x  x  .  
+near_then_busy                x  x  x  x  x  x  x  x  x  x  x  x  
+helper_core                   x  x  x  x  x  x  x  x  x  x  x  x  
+down_only_core                x  x  x  x  x  x  x  x  x  x  x  x  
+attention_cluster             x  x  x  x  x  x  x  x  x  x  x  x  
+prompt_and_token              x  x  x  x  x  x  x  x  x  x  x  x  
+shared_cut_finer              x  x  x  x  x  x  x  x  x  x  x  x  
+few_cores_when_memory_limits  x  x  x  x  x  x  x  x  x  x  x  x  
+early_layers_apart            x  x  x  x  x  x  x  x  x  x  x  x  
+
+Why a policy has no effect, is refused or is wrong
+
+balanced                        432 x no effect: one memory
+guided                           48 x no effect: one core
+two_ends                        240 x no effect: cores are equal
+fixed_by_work                    48 x no effect: one core
+fixed_by_expert                  88 x no effect: no experts
+fixed_by_expert                  48 x no effect: one core
+cluster_per_expert               96 x no effect: one cluster
+cluster_per_expert               80 x no effect: no experts
+busy_to_fast                    240 x no effect: cores are equal
+busy_to_fast                    196 x no effect: no expert is busy
+busy_only_on_fast               240 x no effect: cores are equal
+busy_only_on_fast               196 x no effect: no expert is busy
+near_then_busy                  432 x no effect: one memory
+helper_core                      96 x no effect: too few cores
+down_only_core                   48 x no effect: too few cores
+attention_cluster               144 x no effect: too few cores
+few_cores_when_memory_limits     80 x no effect: too few cores
+few_cores_when_memory_limits     52 x no effect: not limited by memory
+
+Words that the fourth version of the design lacks
+
+busy_to_fast                  part
+busy_only_on_fast             only_on for a class, part
+near_then_busy                part
+attention_cluster             mixer, pick a part or a whole cluster
+prompt_and_token              cut or take for one class, cut: parts
+shared_cut_finer              cut or take for one class, cut: parts, part
+few_cores_when_memory_limits  pick a part or a whole cluster, when for a filter
+early_layers_apart            cut or take for one class, cut: parts

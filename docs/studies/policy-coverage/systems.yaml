@@ -1,0 +1,21 @@
+# clusters: [cores, kind, memory]. speed: compared with a VLEN 256 core. only: what a unit can do.
+# bandwidth: bytes per cycle of each memory. A core with speed 1 does 16 multiply-adds per cycle.
+# Bandwidths are made up, and so are the speeds of `mid`, `big` and `unit`.
+one core:            { clusters: [[1, narrow, 0]], bandwidth: 2 }
+1 narrow + 1 wide:   { clusters: [[1, narrow, 0], [1, wide, 0]], bandwidth: 2 }
+4 equal:             { clusters: [[4, narrow, 0]], bandwidth: 4 }
+8 narrow + 8 wide:   { clusters: [[8, narrow, 0], [8, wide, 0]], bandwidth: 4 }
+little mid big:      { clusters: [[4, narrow, 0], [3, mid, 0], [1, big, 0]], bandwidth: 8 }
+14 + 2 matrix units: { clusters: [[14, narrow, 0], [2, unit, 0]], bandwidth: 20 }
+16 clusters of 8:    { clusters: [[8, narrow, 0], [8, wide, 0]], repeat: 8, bandwidth: 60 }
+scratchpads and DMA: { clusters: [[4, wide, 0], [4, wide, 0]], bandwidth: 8, copies: true }
+two sockets:         { clusters: [[8, wide, 0], [8, wide, 0], [8, wide, 1], [8, wide, 1]], bandwidth: 20 }
+four memories:       { clusters: [[8, wide, 0], [8, wide, 1], [8, wide, 2], [8, wide, 3]], bandwidth: 10 }
+mixed sockets:       { clusters: [[8, narrow, 0], [8, wide, 1]], bandwidth: 10 }
+512 cores:           { clusters: [[8, narrow, 0], [8, wide, 0]], repeat: 32, bandwidth: 300 }
+kinds:
+  narrow: { speed: 1 }
+  wide:   { speed: 2.3 }
+  mid:    { speed: 1.6 }
+  big:    { speed: 3.5 }
+  unit:   { speed: 18, only: matrix }
