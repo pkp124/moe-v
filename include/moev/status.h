@@ -14,6 +14,7 @@ typedef enum {
     MOEV_ERR_TASKS,        /* next_task skipped or repeated a task, or gave it to the wrong hart */
     MOEV_ERR_FULL,         /* no room for the keys and values of all tokens */
     MOEV_ERR_FILE,         /* not a complete weights file that MoeV can read */
+    MOEV_ERR_TOKEN,        /* no token, or one that is not in the vocabulary */
 } moev_status;
 
 #endif
