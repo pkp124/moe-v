@@ -1,6 +1,6 @@
 # 0022. Describe schedules with rules that are applied after routing
 
-**Status:** Accepted, 2027-01-01, for the scope. The file format and the C interface are worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16), and nothing is built yet. Builds on [ADR 0015](0015-schedule-separate.md).
+**Status:** Accepted, 2027-01-01, for the scope. The file format and the C interface are still being worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16), and nothing is built yet. Builds on [ADR 0015](0015-schedule-separate.md).
 
 ## Context
 
@@ -10,7 +10,7 @@
 
 Requirements:
 
-- The design has to scale to 512 cores in one system with HBM.
+- A schedule makes sense on a diverse range of systems, and doesn't contain details of one of them. 512 cores with HBM is one example, and a single core is another.
 - A user can make small changes, such as one core or one processor that runs only one kind of task.
 
 ## Options

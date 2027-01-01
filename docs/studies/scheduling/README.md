@@ -8,6 +8,8 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `results-model.txt` | Its output |
 | `many_cores.py` | Uses the model for up to 512 cores with HBM, to see how small tasks must be. Takes about 10 seconds |
 | `results-many-cores.txt` | Its output |
+| `portable_split.py` | Uses the model to try one rule for the size of tasks on eight very different systems. Takes about 15 seconds on 4 cores |
+| `results-portable-split.txt` | Its output |
 | `claim_cost.c` | Bare-metal program that times a shared counter, a locked queue and a work-stealing queue |
 | `tiling.c` | Bare-metal program that multiplies one matrix in token slices, then in weight blocks |
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
