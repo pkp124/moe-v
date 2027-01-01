@@ -1,6 +1,6 @@
 # 0022. Describe schedules with rules that are applied after routing
 
-**Status:** Accepted, 2027-01-01, for the scope. The file format and the C interface are still being worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16), and nothing is built yet. Builds on [ADR 0015](0015-schedule-separate.md).
+**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The file format is still being worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16). Split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
 
 ## Context
 
@@ -53,3 +53,20 @@ flowchart LR
 - Kernels don't change, and the system file still describes hardware only. It has to allow more cores, and HBM as a kind of memory.
 - One task per weight panel is too coarse for 512 cores. In [the layer model](../studies/scheduling/results-many-cores.txt), 128 tokens take 2.24 times the best possible time, and 1.04 times if each panel is cut in four. Schedules must be able to split panels between cores.
 - One shared list, built by one core, has to become one that many cores can share and build together.
+
+## The rules in the runtime
+
+Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
+
+| Table | Says |
+| --- | --- |
+| `moev_list` | Which tasks belong to a list, their order, and how the list is divided between processors or cores |
+| `moev_hart_rules` | Which lists a core takes from, its speed, its blocks, and its limit |
+| `moev_only` | A limit to kinds of work, to some experts, or both |
+
+- Tasks are sorted in groups that are equal: one matrix of one expert. Sorting 64 experts means sorting 192 groups instead of 4,096 tasks.
+- Each part of a list has one counter, on its own cache line. A core that only looks whether a part is empty doesn't write to it.
+- All seven schedules that [ADR 0013](0013-scheduling.md) compared can be written as tables.
+- A limit also covers a core's share of routing, normalizing and adding results. Core 0 still makes the task list, whatever its limit.
+- At least one core must be allowed to do each of these shared jobs, and one the heads of attention. Otherwise the run is refused.
+- A `next_task` function still works, with or without rules. With rules, the runtime reports tasks that it gave to a core that may not run them.

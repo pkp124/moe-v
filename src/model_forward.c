@@ -104,6 +104,11 @@ static moev_status begin(moev_model_pass *pass)
             return MOEV_ERR_TOKEN;
         }
     }
+    /* The other schedule is checked by the first MoE layer. */
+    moev_status status = moev_schedule_check(pass->matrix_schedule, pass->num_workers);
+    if (status != MOEV_OK) {
+        return status;
+    }
     struct moev_model_state *s = pass->workspace;
     lay_out(s, pass->workspace, model, pass->num_tokens, pass->cache->capacity, pass->num_workers);
     atomic_init(&s->out_of_range, 0);
@@ -144,6 +149,7 @@ static void prepare_attention(moev_model_pass *pass, uint32_t layer)
     s->cache = (moev_attention_cache){
         .memory = all->memory + layer * floats, .capacity = all->capacity, .length = all->length};
     s->attention.layer = attention;
+    s->attention.layer_number = layer;
 }
 
 /* For a hart's share of the tokens: adds the result of the last step to x, or starts
@@ -154,10 +160,10 @@ static void between_steps(const moev_model_pass *pass, uint32_t hart, bool first
     const moev_float_ops *ops = float_ops();
     const size_t width = model->width;
     struct moev_model_state *s = pass->state;
-    size_t begin = (size_t) pass->num_tokens * hart / pass->num_workers;
-    size_t end = (size_t) pass->num_tokens * (hart + 1) / pass->num_workers;
-    MOEV_TRACE_BEGIN(hart, ADD_NORMALIZE, begin, end - begin);
-    for (size_t t = begin; t < end; t++) {
+    const moev_share share =
+        moev_share_of(pass->matrix_schedule, pass->num_workers, hart, pass->num_tokens);
+    MOEV_TRACE_BEGIN(hart, ADD_NORMALIZE, share.begin, share.end - share.begin);
+    for (size_t t = share.begin; t < share.end; t++) {
         float *x = s->x + t * width;
         if (first) {
             const float *embedding = model->embeddings + pass->tokens[t] * width;
@@ -184,6 +190,8 @@ static moev_status prepare_output(moev_model_pass *pass)
         .count = 1,
         .products = {{&model->output, pass->scores}},
         .first_expert = OUTPUT_EXPERT,
+        .first_kind = MOEV_KIND_OUTPUT,
+        .layer_number = model->num_layers, /* after the last one */
         .schedule = pass->matrix_schedule,
         .workers = pass->workers,
         .num_workers = pass->num_workers,
@@ -260,6 +268,7 @@ static moev_status forward(moev_model_pass *pass, uint32_t hart)
             between_steps(pass, hart, false, layer->moe_norm);
             if (hart == 0) {
                 s->moe.layer = &layer->moe;
+                s->moe.layer_number = i;
             }
             wait_for_all(pass, hart);
             status = moev_moe_forward(&s->moe, hart);

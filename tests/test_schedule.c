@@ -1,6 +1,7 @@
 /* Tests the scheduling runtime with threads in place of harts. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign */
 #include "moev/schedule.h"
+#include "rules_fixture.h"
 #include "test_support.h"
 
 #include <pthread.h>
@@ -18,7 +19,7 @@ enum {
     CUT = 64
 };
 
-static _Alignas(MOEV_WORKSPACE_ALIGN) unsigned char workspace[1 << 16];
+static _Alignas(MOEV_WORKSPACE_ALIGN) unsigned char workspace[1 << 18];
 static moev_task tasks[TASKS];
 
 /* What the tasks did. A task runs on one hart, so `done` needs no protection. */
@@ -162,9 +163,21 @@ static void test_exactly_once(void)
                 .blocks_ahead = i / 3 % 4,
                 .block_bytes = i / 24 % 2 ? 3 * CUT : 0,
                 .start_apart = i / 48 ? 5 * CUT + 1 : 0,
-                .expert_harts = i / 12 % 2 ? masks[harts - 1] : NULL,
             };
-            allowed = schedule.expert_harts;
+            rules_fixture f;
+            allowed = i / 12 % 2 ? masks[harts - 1] : NULL;
+            if (allowed) {
+                rules_masks(&f, allowed, EXPERTS, false, harts);
+                for (uint32_t h = 0; h < harts; h++) {
+                    f.harts[h].blocks_ahead = schedule.blocks_ahead;
+                    f.harts[h].block_bytes = schedule.block_bytes;
+                    f.harts[h].start_apart = schedule.start_apart;
+                }
+                for (uint32_t e = 0; e < EXPERTS; e++) {
+                    f.lists[e].order = schedule.order;
+                }
+                schedule.rules = &f.rules;
+            }
             check_every_task_ran_once(&schedule, harts);
         }
     }
@@ -192,9 +205,10 @@ static void test_many_small_tasks(void)
     for (uint32_t i = 0; i < SMALL_TASKS; i++) {
         small[i] = (moev_task){.expert = i % EXPERTS, .stage = i % 2 ? MOEV_DOWN : MOEV_GATE_UP};
     }
-    for (int limited = 0; limited < 2; limited++) {
-        /* With a mask per expert, harts claim tasks through a flag per task. */
-        moev_schedule schedule = {.blocks_ahead = 1, .expert_harts = limited ? any_hart : NULL};
+    for (int lists = 0; lists < 2; lists++) {
+        rules_fixture f;
+        rules_masks(&f, any_hart, EXPERTS, false, MAX_HARTS);
+        moev_schedule schedule = {.blocks_ahead = 1, .rules = lists ? &f.rules : NULL};
         moev_worker workers[MAX_HARTS] = {{0}};
         moev_run run = make_run(&schedule, workers, MAX_HARTS);
         run.tasks = small;
@@ -278,8 +292,9 @@ static void test_broken_next_task(void)
     CHECK(run_all(&schedule, 1) == MOEV_ERR_TASKS, "a skipped task was accepted");
 
     /* Hart 1 has nothing to do, because hart 0 runs alone first. */
-    schedule = (moev_schedule){
-        .next_task = next_ignores_harts, .state = &next, .expert_harts = only_hart_1};
+    rules_fixture f;
+    rules_masks(&f, only_hart_1, EXPERTS, false, 2);
+    schedule = (moev_schedule){.next_task = next_ignores_harts, .state = &next, .rules = &f.rules};
     moev_worker workers[2] = {{.fast_bytes = BLOCK}, {.fast_bytes = BLOCK}};
     moev_run run = make_run(&schedule, workers, 2);
     memset(results, 0, sizeof results);
@@ -291,7 +306,7 @@ static void test_broken_next_task(void)
     /* The same, with too little memory on that hart for even the smallest block. */
     static const uint64_t only_1[EXPERTS] = {2, 2, 2, 2, 2};
     next = 0;
-    schedule.expert_harts = only_1;
+    rules_masks(&f, only_1, EXPERTS, false, 2);
     workers[0].fast_bytes = CUT - 1;
     memset(results, 0, sizeof results);
     memset(done, 0, sizeof done);
@@ -432,7 +447,7 @@ static void test_cuts(void)
                                   .cut_bytes = CUT};
         }
         size_t offset = 0;
-        static _Alignas(MOEV_WORKSPACE_ALIGN) unsigned char run_workspace[4096];
+        static _Alignas(MOEV_WORKSPACE_ALIGN) unsigned char run_workspace[8192];
         moev_worker worker = {.fast_bytes = SIZE_MAX, .fetch = fetch_bytes};
         moev_schedule schedule = {.block_bytes = cases[i].block_bytes,
                                   .blocks_ahead = cases[i].blocks_ahead,
@@ -639,9 +654,9 @@ static void test_refusals(void)
     moev_schedule one_ahead = {.blocks_ahead = 1};
     moev_schedule fixed_block = {.blocks_ahead = 1, .block_bytes = 2 * BLOCK};
 
-    CHECK(try_init((moev_schedule){.expert_harts = nobody_for_expert_3}, BLOCK) ==
-              MOEV_ERR_NO_WORKER,
-          "a task without a hart was accepted");
+    rules_fixture f;
+    rules_masks(&f, nobody_for_expert_3, EXPERTS, false, 2);
+    CHECK(try_init(f.schedule, BLOCK) == MOEV_ERR_NO_WORKER, "a task without a hart was accepted");
 
     /* Tasks that can be cut are, down to the smallest cut. */
     CHECK(try_init((moev_schedule){0}, CUT) == MOEV_OK, "the smallest block");
@@ -663,7 +678,8 @@ static void test_refusals(void)
           "weights exceed a block");
 
     /* Weights only have to fit on harts that may run the task. */
-    CHECK(try_init((moev_schedule){.expert_harts = only_hart_0}, 1) == MOEV_OK, "hart 1 is idle");
+    rules_masks(&f, only_hart_0, EXPERTS, false, 2);
+    CHECK(try_init(f.schedule, 1) == MOEV_OK, "hart 1 is idle");
 
     CHECK(try_init((moev_schedule){.blocks_ahead = MOEV_MAX_BLOCKS_AHEAD + 1}, BLOCK) ==
               MOEV_ERR_SCHEDULE,
@@ -671,16 +687,16 @@ static void test_refusals(void)
     CHECK(try_init((moev_schedule){.order = (enum moev_order) 3}, BLOCK) == MOEV_ERR_SCHEDULE,
           "unknown order");
 
-    moev_worker workers[MOEV_MAX_WORKERS + 1];
+    static moev_worker workers[MOEV_MAX_WORKERS + 1];
     for (uint32_t h = 0; h <= MOEV_MAX_WORKERS; h++) {
         workers[h] = (moev_worker){.fast_bytes = BLOCK};
     }
     moev_schedule schedule = {0};
     moev_run run = make_run(&schedule, workers, MOEV_MAX_WORKERS);
-    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "64 workers");
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "512 workers");
     CHECK(moev_run_init(&run, workspace + 8) == MOEV_ERR_SCHEDULE, "workspace is not aligned");
     run.num_workers++;
-    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "65 workers");
+    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "513 workers");
     run.num_workers = 0;
     CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "no workers");
     run.num_workers = 1;

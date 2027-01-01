@@ -19,7 +19,9 @@ typedef struct {
         const moev_linear_i8 *matrix;
         float *out; /* out[row * cols + output] */
     } products[MOEV_MAX_PRODUCTS];
-    uint32_t first_expert; /* matrix i is expert first_expert + i for the schedule */
+    uint32_t first_expert;     /* matrix i is expert first_expert + i for the schedule, */
+    enum moev_kind first_kind; /* and of kind first_kind + i */
+    uint32_t layer_number;
 
     const moev_schedule *schedule;
     const moev_worker *workers;

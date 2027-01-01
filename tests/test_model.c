@@ -1,6 +1,7 @@
 /* Runs the synthetic model with threads in place of harts. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "plain_moe.h"
+#include "rules_fixture.h"
 #include "synthetic_model.h"
 #include "test_support.h"
 
@@ -92,10 +93,12 @@ static void test_same_bits(const model_result *expected)
         uint32_t positions[MAX_HARTS] = {0};
         uint64_t last_hart[MODEL_EXPERTS] = {~0ull, 1ull << (harts - 1), 1,     ~0ull,
                                              ~0ull, 1ull << (harts - 1), ~0ull, 1};
+        rules_fixture f;
+        rules_masks(&f, last_hart, MODEL_EXPERTS, false, harts);
         const moev_schedule schedules[] = {
             moev_default_schedule,
             {.order = MOEV_ORDER_LARGEST_FIRST},
-            {.blocks_ahead = 3, .order = MOEV_ORDER_AS_LISTED, .expert_harts = last_hart},
+            f.schedule,
             {.next_task = next_equal_split, .state = positions},
             {.block_bytes = 2048, .blocks_ahead = 1}, /* 3 blocks for each task */
         };
@@ -144,8 +147,9 @@ static void test_refused(void)
 {
     static const uint64_t nobody[MODEL_EXPERTS] = {0};
     static model_result result;
-    moev_schedule schedule = {.expert_harts = nobody};
-    CHECK(generate(&schedule, 3, MODEL_PROMPT, &result) == MOEV_ERR_NO_WORKER,
+    rules_fixture f;
+    rules_masks(&f, nobody, MODEL_EXPERTS, false, 3);
+    CHECK(generate(&f.schedule, 3, MODEL_PROMPT, &result) == MOEV_ERR_NO_WORKER,
           "the status did not reach every hart");
 }
 

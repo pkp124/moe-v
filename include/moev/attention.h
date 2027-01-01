@@ -60,6 +60,7 @@ typedef struct {
     const float *x; /* x[token * width + input] */
     float *y;       /* y[token * width + output], overwritten */
     uint32_t tokens;
+    uint32_t layer_number; /* only for the rules of a schedule */
 
     /* The first token gets the position `length`. The tokens are added to the
      * cache if the run succeeds. If it doesn't, the cache can still be used. */

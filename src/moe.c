@@ -104,6 +104,10 @@ static moev_status check(const moev_moe_pass *pass)
     if ((uintptr_t) pass->workspace % MOEV_WORKSPACE_ALIGN) {
         return MOEV_ERR_SCHEDULE;
     }
+    moev_status status = moev_schedule_check(pass->schedule, pass->num_workers);
+    if (status != MOEV_OK) {
+        return status;
+    }
     if (layer->width == 0 || layer->hidden == 0 || layer->experts_per_token == 0 ||
         layer->experts_per_token > layer->num_experts || max_tasks(layer) > UINT32_MAX ||
         (uint64_t) pass->tokens * layer->experts_per_token > UINT32_MAX) {
@@ -184,18 +188,18 @@ static void wait_for_all(const moev_moe_pass *pass, uint32_t hart)
     MOEV_TRACE_END(hart, BARRIER);
 }
 
-/* The first token of a hart's share. */
-static uint32_t share_begin(const moev_moe_pass *pass, uint32_t hart)
+/* The tokens that a hart routes, and whose results it adds. */
+static moev_share share_of(const moev_moe_pass *pass, uint32_t hart)
 {
-    return (uint32_t) ((uint64_t) pass->tokens * hart / pass->num_workers);
+    return moev_share_of(pass->schedule, pass->num_workers, hart, pass->tokens);
 }
 
-static void route(const moev_moe_pass *pass, uint32_t hart)
+static void route(const moev_moe_pass *pass, uint32_t hart, moev_share share)
 {
     const moev_moe *layer = pass->layer;
     struct moev_moe_state *s = pass->state;
 
-    for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
+    for (size_t t = share.begin; t < share.end; t++) {
         const float *x = pass->x + t * layer->width;
         size_t first = t * layer->experts_per_token;
         check_range(s, float_ops()->quantize(x, layer->width, s->inputs + t * layer->width,
@@ -215,6 +219,9 @@ static uint32_t add_tasks(struct moev_moe_state *s, uint32_t count, uint32_t exp
         s->tasks[count] = (moev_task){
             .expert = expert,
             .stage = args.matrix == DOWN ? MOEV_DOWN : MOEV_GATE_UP,
+            .kind = args.matrix == GATE ? MOEV_KIND_GATE
+                    : args.matrix == UP ? MOEV_KIND_UP
+                                        : MOEV_KIND_DOWN,
             .tokens = s->first_row[expert + 1] - s->first_row[expert],
             .weight_bytes = bytes,
             .cut_bytes = 2 * MOEV_PANEL_COLS, /* kernels take inputs in pairs */
@@ -377,6 +384,8 @@ static moev_status group(moev_moe_pass *pass)
         .tasks = s->tasks,
         .num_tasks = count,
         .num_experts = layer->num_experts,
+        .batch_tokens = pass->tokens,
+        .layer = pass->layer_number,
         .workers = pass->workers,
         .num_workers = pass->num_workers,
         .run_block = run_block,
@@ -385,13 +394,13 @@ static moev_status group(moev_moe_pass *pass)
     return moev_run_init(&s->run, s->run_workspace);
 }
 
-static void merge(const moev_moe_pass *pass, uint32_t hart)
+static void merge(const moev_moe_pass *pass, moev_share share)
 {
     const moev_moe *layer = pass->layer;
     const moev_float_ops *ops = float_ops();
     struct moev_moe_state *s = pass->state;
 
-    for (size_t t = share_begin(pass, hart); t < share_begin(pass, hart + 1); t++) {
+    for (size_t t = share.begin; t < share.end; t++) {
         float *y = pass->y + t * layer->width;
         for (size_t i = 0; i < layer->width; i++) {
             y[i] = 0.0f;
@@ -420,10 +429,9 @@ static moev_status forward(moev_moe_pass *pass, uint32_t hart)
         return pass->status;
     }
 
-    const uint32_t first = share_begin(pass, hart);
-    const uint32_t tokens = share_begin(pass, hart + 1) - first;
-    MOEV_TRACE_BEGIN(hart, ROUTE, first, tokens);
-    route(pass, hart);
+    const moev_share share = share_of(pass, hart);
+    MOEV_TRACE_BEGIN(hart, ROUTE, share.begin, share.end - share.begin);
+    route(pass, hart, share);
     MOEV_TRACE_END(hart, ROUTE);
     wait_for_all(pass, hart);
     if (hart == 0) {
@@ -438,8 +446,8 @@ static moev_status forward(moev_moe_pass *pass, uint32_t hart)
 
     moev_run_worker(&pass->state->run, hart);
     wait_for_all(pass, hart);
-    MOEV_TRACE_BEGIN(hart, MERGE, first, tokens);
-    merge(pass, hart);
+    MOEV_TRACE_BEGIN(hart, MERGE, share.begin, share.end - share.begin);
+    merge(pass, share);
     MOEV_TRACE_END(hart, MERGE);
     wait_for_all(pass, hart);
     if (hart == 0) {

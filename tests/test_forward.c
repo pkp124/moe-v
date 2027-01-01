@@ -2,13 +2,14 @@
  * checks that the results are right, and this that they are always the same. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "plain_moe.h"
+#include "rules_fixture.h"
 #include "small_text.h"
 #include "test_support.h"
 
 #include <pthread.h>
 #include <string.h>
 
-enum { MAX_HARTS = 4 };
+enum { MAX_HARTS = 4, REFUSED_HARTS = 2 };
 
 static pthread_barrier_t barrier;
 
@@ -103,17 +104,30 @@ static void test_same_bits(const moev_model *model)
 {
     static const uint64_t some_matrices[5] = {~0ull, 1, 2, ~0ull, 1};
     static const uint64_t some_experts[8] = {1, 2, ~0ull, 3, 1, 2, ~0ull, 2};
-    static const struct {
+    enum { NUM_SCHEDULES = 12 };
+    struct {
         moev_schedule moe, matrices;
-    } schedules[] = {
+    } schedules[NUM_SCHEDULES] = {
         {{.order = MOEV_ORDER_MIXED}, {.order = MOEV_ORDER_LARGEST_FIRST}},
         {{.block_bytes = 1536, .blocks_ahead = 2}, {.block_bytes = 128, .start_apart = 640}},
-        {{.expert_harts = some_experts}, {.expert_harts = some_matrices}},
+        /* The others are rules, filled in below. */
     };
     static const uint32_t steps[] = {1, 4, SMALL_PROMPT};
     for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
-        for (size_t i = 0; i < sizeof schedules / sizeof schedules[0]; i++) {
-            if (harts == 1 && schedules[i].moe.expert_harts) {
+        static rules_fixture rules[NUM_SCHEDULES][2];
+        for (uint32_t i = 2; i < NUM_SCHEDULES; i++) {
+            if (i == 2) {
+                rules_masks(&rules[i][0], some_experts, 8, false, harts);
+                rules_masks(&rules[i][1], some_matrices, 5, true, harts);
+            } else {
+                rules_random(&rules[i][0], 8 * i + harts, harts);
+                rules_random(&rules[i][1], 8 * i + harts + 4, harts);
+            }
+            schedules[i].moe = rules[i][0].schedule;
+            schedules[i].matrices = rules[i][1].schedule;
+        }
+        for (size_t i = 0; i < NUM_SCHEDULES; i++) {
+            if (harts == 1 && i == 2) {
                 continue; /* they need a second hart */
             }
             small_result result;
@@ -160,7 +174,7 @@ static void check_refused(const moev_model *model, moev_model_pass bad, moev_sta
     bad.scores = scores;
     bad.model = bad.model ? bad.model : model;
     bad.tokens = bad.tokens ? bad.tokens : small_text + 3;
-    moev_status status = run(bad, 2, 0, NULL);
+    moev_status status = run(bad, REFUSED_HARTS, 0, NULL);
     CHECK(status == wanted, "%s: status %d", what, (int) status);
     CHECK(cache.length == 3, "%s: length %u", what, cache.length);
 
@@ -195,16 +209,18 @@ static void test_refusals(const moev_model *model)
     for (size_t i = 0; i < 5; i++) {
         uint64_t harts[5] = {1, 1, 1, 1, 1};
         harts[i] = 0;
-        moev_schedule nobody = {.expert_harts = harts};
-        check_refused(model, (moev_model_pass){.num_tokens = 2, .matrix_schedule = &nobody},
+        rules_fixture f;
+        rules_masks(&f, harts, 5, true, REFUSED_HARTS);
+        check_refused(model, (moev_model_pass){.num_tokens = 2, .matrix_schedule = &f.schedule},
                       MOEV_ERR_NO_WORKER, "a matrix without a hart");
     }
     moev_schedule skips = {.next_task = next_skips_output};
     check_refused(model, (moev_model_pass){.num_tokens = 2, .matrix_schedule = &skips},
                   MOEV_ERR_TASKS, "a task of the output matrix was left out");
     static const uint64_t none[8];
-    moev_schedule nobody = {.expert_harts = none};
-    check_refused(model, (moev_model_pass){.num_tokens = 2, .moe_schedule = &nobody},
+    rules_fixture f;
+    rules_masks(&f, none, 8, false, REFUSED_HARTS);
+    check_refused(model, (moev_model_pass){.num_tokens = 2, .moe_schedule = &f.schedule},
                   MOEV_ERR_NO_WORKER, "experts without a hart");
 }
 

@@ -1,6 +1,6 @@
 # 0015. Keep schedules out of the system file
 
-**Status:** Accepted, 2026-12-29
+**Status:** Accepted, 2026-12-29. Rules replace `expert_harts` ([ADR 0022](0022-schedule-rules.md)).
 
 ## Context
 

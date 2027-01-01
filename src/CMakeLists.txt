@@ -32,7 +32,7 @@ add_library(MoeV::runtime ALIAS moev_runtime)
 
 target_sources(
   moev_runtime
-  PRIVATE fetch.c schedule.c trace.c
+  PRIVATE fetch.c rules.c schedule.c trace.c
   PUBLIC FILE_SET HEADERS
          BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
          FILES "${PROJECT_SOURCE_DIR}/include/moev/schedule.h"

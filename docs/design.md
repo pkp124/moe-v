@@ -33,7 +33,7 @@ The system description holds hardware only. Scheduling choices sit in the schedu
 | Worker | One thread pinned to one core | Never changes core |
 | Panel tensor | Weights stored in panels of 64 columns | The layout never names a VLEN |
 | Kernel | One name, with a variant per core class | Same inputs give the same output bits |
-| Schedule | Order of tasks, allowed cores, block size, where cores start, blocks fetched ahead | Changes speed, never results |
+| Schedule | Settings for order, blocks and fetching, or rules that say which cores take which tasks | Changes speed, never results |
 | Task | One panel of an expert's weights, applied to all its tokens | No vector register survives past its end |
 
 ## Running one MoE layer
@@ -50,7 +50,7 @@ flowchart TB
     d -.-> w
 ```
 
-This is the first schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. A worker with a scratchpad fetches one block ahead, so a DMA can copy the weights while it computes (later step). Here every task is one block:
+This is the built-in schedule. Workers take the next task by adding 1 to a shared counter, so a slower core simply takes fewer. A worker with a scratchpad fetches one block ahead, so a DMA can copy the weights while it computes (later step). Here every task is one block:
 
 ```mermaid
 sequenceDiagram
@@ -74,6 +74,18 @@ On a core with caches, the kernel does this itself: it prefetches the weights a 
 Tasks write separate columns, and expert results are added in expert order, so floating-point results don't depend on which core finished first.
 
 Before the tasks, the cores divide the tokens to choose experts and quantize the inputs. Afterwards they divide the tokens again to add the expert results. The core that finishes an expert's last gate or up task multiplies the two and quantizes the result for the down tasks.
+
+### Schedules with rules
+
+A schedule can have rules instead of the one shared list. The runtime applies them after routing, when it knows how many tokens each expert has:
+
+```mermaid
+flowchart LR
+    t["Groups of<br/>equal tasks"] --> l["Lists, by conditions<br/>on tokens, load, kind, ..."] --> p["Parts: one for all cores,<br/>or for each processor or core"] --> w["Each core takes from its<br/>lists, and can help others"]
+    o["Limits: kinds of work and<br/>experts for a core"] --> w
+```
+
+A limit holds even if the core has nothing else to do. A core that is limited to down tasks also routes no tokens and adds no results. There are two exceptions: core 0 always makes the task list, and the core that finishes an expert's last gate or up task prepares its down tasks. Rules are C tables, checked before every run. See [schedule.h](../include/moev/schedule.h) and [ADR 0022](adr/0022-schedule-rules.md).
 
 **The same bits everywhere.** The layer gives the same bits for every schedule, VLEN and target:
 
@@ -103,7 +115,7 @@ Every core calls `moev_model_forward()`. Between the parts, each core takes an e
 | Schedule | Its experts are |
 | --- | --- |
 | `moe_schedule` | The experts of the model |
-| `matrix_schedule` | The matrices q, k, v, o and the output matrix, as numbers 0 to 4 |
+| `matrix_schedule` | The matrices q, k, v, o and the output matrix, as numbers 0 to 4. Rules name them by kind instead |
 
 The keys and values of all layers have one length. It grows only when a whole run succeeds, so a run that fails can be repeated.
 

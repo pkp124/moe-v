@@ -105,6 +105,10 @@ static moev_status check(const moev_attention_pass *pass)
     if (!is_aligned(pass->workspace) || !is_aligned(cache->memory)) {
         return MOEV_ERR_SCHEDULE;
     }
+    moev_status status = moev_schedule_check(pass->schedule, pass->num_workers);
+    if (status != MOEV_OK) {
+        return status;
+    }
     if (layer->width == 0 || layer->width > MOEV_MAX_DEPTH || layer->heads == 0 ||
         layer->width % (2 * (size_t) layer->heads) != 0 ||
         (uint64_t) pass->tokens * layer->heads > UINT32_MAX - MOEV_MAX_WORKERS) {
@@ -145,10 +149,10 @@ static void wait_for_all(const moev_attention_pass *pass, uint32_t hart)
     MOEV_TRACE_END(hart, BARRIER);
 }
 
-/* Where the share of a hart starts, if all get the same part of `count`. */
-static size_t share_begin(const moev_attention_pass *pass, size_t count, uint32_t hart)
+/* The part of `count` tokens or heads that a hart does. */
+static moev_share share_of(const moev_attention_pass *pass, size_t count, uint32_t hart)
 {
-    return count * hart / pass->num_workers;
+    return moev_share_of(pass->schedule, pass->num_workers, hart, count);
 }
 
 /* Sets up the workspace and the first list of tasks. */
@@ -168,6 +172,8 @@ static moev_status begin(moev_attention_pass *pass)
         .count = 3,
         .products = {{&layer->q, s->q}, {&layer->k, s->k}, {&layer->v, s->v}},
         .first_expert = Q,
+        .first_kind = MOEV_KIND_Q,
+        .layer_number = pass->layer_number,
         .schedule = pass->schedule,
         .workers = pass->workers,
         .num_workers = pass->num_workers,
@@ -188,6 +194,7 @@ static moev_status prepare_output(moev_attention_pass *pass)
     s->output.products[0].matrix = &pass->layer->o;
     s->output.products[0].out = pass->y;
     s->output.first_expert = O;
+    s->output.first_kind = MOEV_KIND_O;
     return moev_products_init(&s->output, s->output_workspace);
 }
 
@@ -196,10 +203,9 @@ static void quantize(const moev_attention_pass *pass, const float *x, uint32_t h
 {
     const size_t width = pass->layer->width;
     struct moev_attention_state *s = pass->state;
-    size_t begin = share_begin(pass, pass->tokens, hart);
-    size_t end = share_begin(pass, pass->tokens, hart + 1);
-    MOEV_TRACE_BEGIN(hart, QUANTIZE, begin, end - begin);
-    for (size_t t = begin; t < end; t++) {
+    const moev_share share = share_of(pass, pass->tokens, hart);
+    MOEV_TRACE_BEGIN(hart, QUANTIZE, share.begin, share.end - share.begin);
+    for (size_t t = share.begin; t < share.end; t++) {
         check_range(
             s, float_ops()->quantize(x + t * width, width, s->rows + t * width, &s->scales[t]));
     }
@@ -211,10 +217,9 @@ static void normalize(const moev_attention_pass *pass, uint32_t hart)
     const moev_attention *layer = pass->layer;
     const size_t width = layer->width;
     struct moev_attention_state *s = pass->state;
-    size_t begin = share_begin(pass, pass->tokens, hart);
-    size_t end = share_begin(pass, pass->tokens, hart + 1);
-    MOEV_TRACE_BEGIN(hart, NORMALIZE, begin, end - begin);
-    for (size_t t = begin; t < end; t++) {
+    const moev_share share = share_of(pass, pass->tokens, hart);
+    MOEV_TRACE_BEGIN(hart, NORMALIZE, share.begin, share.end - share.begin);
+    for (size_t t = share.begin; t < share.end; t++) {
         float *q = s->q + t * width;
         float *k = s->k + t * width;
         check_range(s, float_ops()->normalize(q, layer->q_norm, layer->eps, width, q));
@@ -234,11 +239,10 @@ static void store(const moev_attention_pass *pass, uint32_t hart)
     const size_t inputs = layer->width / layer->heads;
     const size_t half = inputs / 2;
     const size_t stride = row_length(pass->cache->capacity);
-    const size_t begin = share_begin(pass, layer->heads, hart);
-    const size_t end = share_begin(pass, layer->heads, hart + 1);
+    const moev_share share = share_of(pass, layer->heads, hart);
 
-    MOEV_TRACE_BEGIN(hart, STORE, begin, end - begin);
-    for (size_t head = begin; head < end; head++) {
+    MOEV_TRACE_BEGIN(hart, STORE, share.begin, share.end - share.begin);
+    for (size_t head = share.begin; head < share.end; head++) {
         float *keys = head_keys(pass, head);
         float *values = head_values(pass, head);
         for (size_t t = 0; t < pass->tokens; t++) {
@@ -291,10 +295,9 @@ static void attend(const moev_attention_pass *pass, uint32_t hart)
 static void check_results(const moev_attention_pass *pass, uint32_t hart)
 {
     const size_t width = pass->layer->width;
-    size_t begin = share_begin(pass, pass->tokens, hart);
-    size_t end = share_begin(pass, pass->tokens, hart + 1);
-    check_range(pass->state,
-                float_ops()->all_finite(pass->y + begin * width, (end - begin) * width));
+    const moev_share share = share_of(pass, pass->tokens, hart);
+    check_range(pass->state, float_ops()->all_finite(pass->y + share.begin * width,
+                                                     (share.end - share.begin) * width));
 }
 
 static moev_status forward(moev_attention_pass *pass, uint32_t hart)
@@ -333,7 +336,9 @@ static moev_status forward(moev_attention_pass *pass, uint32_t hart)
         return pass->status;
     }
 
-    attend(pass, hart);
+    if (moev_may_do(pass->schedule, hart, MOEV_KIND_HEADS)) {
+        attend(pass, hart);
+    }
     wait_for_all(pass, hart);
     quantize(pass, pass->state->heads, hart);
     wait_for_all(pass, hart);

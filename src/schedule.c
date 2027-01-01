@@ -1,58 +1,36 @@
 #include "moev/schedule.h"
 
 #include "moev/trace.h"
+#include "rules.h"
 
 #include <stdalign.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 
-/* What has happened to a task. */
-enum { CLAIMED = 1, STARTED = 2 };
-
-/* Where a hart is in the list, if not every hart may run every task. */
-typedef struct {
-    alignas(MOEV_WORKSPACE_ALIGN) uint32_t position;
-} cursor;
-
 struct moev_run_state {
     alignas(MOEV_WORKSPACE_ALIGN) atomic_uint next;
     alignas(MOEV_WORKSPACE_ALIGN) atomic_uint broken_rules;
-    cursor *cursors;         /* per hart */
     atomic_uint *unfinished; /* per expert: gate and up tasks still to finish */
-    atomic_uint *progress;   /* per task: CLAIMED and STARTED */
+    atomic_uint *started;    /* per task */
+    struct moev_rules_state *rules;
 };
 
 const moev_schedule moev_default_schedule = {.start_apart = 10368, .order = MOEV_ORDER_MIXED};
 
-static bool may_run(const moev_run *run, const moev_task *task, uint32_t hart)
-{
-    const uint64_t *harts = run->schedule->expert_harts;
-    return !harts || (harts[task->expert] >> hart & 1);
-}
-
 const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t hart)
 {
     (void) state;
-    struct moev_run_state *s = run->state;
+    (void) hart;
+    /* The tasks were written before the harts started, so the counter does not
+     * have to order any other memory access. */
+    uint32_t i = atomic_fetch_add_explicit(&run->state->next, 1, memory_order_relaxed);
+    return i < run->num_tasks ? run->list[i] : NULL;
+}
 
-    if (!run->schedule->expert_harts) {
-        /* The tasks were written before the harts started, so the counter does
-         * not have to order any other memory access. */
-        uint32_t i = atomic_fetch_add_explicit(&s->next, 1, memory_order_relaxed);
-        return i < run->num_tasks ? run->list[i] : NULL;
-    }
-
-    uint32_t *position = &s->cursors[hart].position;
-    while (*position < run->num_tasks) {
-        const moev_task *task = run->list[(*position)++];
-        atomic_uint *progress = &s->progress[task - run->tasks];
-        if (may_run(run, task, hart) &&
-            !(atomic_load_explicit(progress, memory_order_relaxed) & CLAIMED) &&
-            !(atomic_fetch_or_explicit(progress, CLAIMED, memory_order_relaxed) & CLAIMED)) {
-            return task;
-        }
-    }
-    return NULL;
+const moev_task *moev_next_by_rules(const moev_run *run, void *state, uint32_t hart)
+{
+    (void) state;
+    return moev_rules_next(run, run->state->rules, hart);
 }
 
 static uint64_t work(const moev_task *task)
@@ -139,12 +117,22 @@ static void alternate(const moev_task **dst, const moev_task *const *sorted, siz
     }
 }
 
+static uint32_t blocks_ahead(const moev_schedule *schedule, uint32_t hart)
+{
+    return schedule->rules ? schedule->rules->harts[hart].blocks_ahead : schedule->blocks_ahead;
+}
+
+/* The size of a block in the schedule, or 0. */
+static size_t block_bytes(const moev_schedule *schedule, uint32_t hart)
+{
+    return schedule->rules ? schedule->rules->harts[hart].block_bytes : schedule->block_bytes;
+}
+
 /* The largest block that a hart may use. */
 static size_t block_limit(const moev_run *run, uint32_t hart)
 {
-    const moev_schedule *schedule = run->schedule;
-    return schedule->block_bytes ? schedule->block_bytes
-                                 : run->workers[hart].fast_bytes / (schedule->blocks_ahead + 1);
+    size_t fixed = block_bytes(run->schedule, hart);
+    return fixed ? fixed : run->workers[hart].fast_bytes / (blocks_ahead(run->schedule, hart) + 1);
 }
 
 /* The size of the next block of a task that has `left` bytes to go. The blocks
@@ -165,60 +153,64 @@ static size_t block_size(const moev_task *task, size_t left, size_t limit)
     return ((units - 1) / blocks + 1) * unit;
 }
 
-/* Whether two tasks fit on the same harts. */
-static bool fits_like(const moev_task *a, const moev_task *b)
+bool moev_task_fits(const moev_run *run, const moev_task *task, uint32_t hart)
 {
-    return a->expert == b->expert && a->weight_bytes == b->weight_bytes &&
-           a->cut_bytes == b->cut_bytes;
+    return task->weight_bytes == 0 ||
+           block_size(task, task->weight_bytes, block_limit(run, hart)) != 0;
+}
+
+moev_status moev_schedule_check(const moev_schedule *schedule, uint32_t num_workers)
+{
+    if (num_workers == 0 || num_workers > MOEV_MAX_WORKERS ||
+        schedule->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD || schedule->order > MOEV_ORDER_AS_LISTED) {
+        return MOEV_ERR_SCHEDULE;
+    }
+    return schedule->rules ? moev_rules_check(schedule->rules, num_workers) : MOEV_OK;
 }
 
 static moev_status check(const moev_run *run)
 {
     const moev_schedule *schedule = run->schedule;
-    if (run->num_workers == 0 || run->num_workers > MOEV_MAX_WORKERS ||
-        schedule->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD || schedule->order > MOEV_ORDER_AS_LISTED) {
-        return MOEV_ERR_SCHEDULE;
+    moev_status status = moev_schedule_check(schedule, run->num_workers);
+    if (status != MOEV_OK) {
+        return status;
     }
-
-    size_t blocks = schedule->blocks_ahead + 1;
     for (uint32_t h = 0; h < run->num_workers; h++) {
-        if (schedule->block_bytes > run->workers[h].fast_bytes / blocks) {
+        if (block_bytes(schedule, h) >
+            run->workers[h].fast_bytes / (blocks_ahead(schedule, h) + 1)) {
             return MOEV_ERR_FAST_MEMORY;
         }
     }
-
     for (uint32_t i = 0; i < run->num_tasks; i++) {
         const moev_task *task = &run->tasks[i];
-        if (task->expert >= run->num_experts || task->stage > MOEV_DOWN) {
+        if (task->expert >= run->num_experts || task->stage > MOEV_DOWN ||
+            task->kind >= MOEV_NUM_KINDS) {
             return MOEV_ERR_SCHEDULE;
         }
-        if (i > 0 && fits_like(task, task - 1)) {
-            continue; /* checked already */
+        if (schedule->rules || (i > 0 && task->weight_bytes == task[-1].weight_bytes &&
+                                task->cut_bytes == task[-1].cut_bytes)) {
+            continue; /* checked with the rules, or already */
         }
-        bool has_worker = false;
         for (uint32_t h = 0; h < run->num_workers; h++) {
-            if (!may_run(run, task, h)) {
-                continue;
-            }
-            has_worker = true;
-            if (task->weight_bytes > 0 &&
-                block_size(task, task->weight_bytes, block_limit(run, h)) == 0) {
+            if (!moev_task_fits(run, task, h)) {
                 return MOEV_ERR_BLOCK_SIZE;
             }
-        }
-        if (!has_worker) {
-            return MOEV_ERR_NO_WORKER;
         }
     }
     return MOEV_OK;
 }
 
+static size_t align_up(size_t bytes)
+{
+    return (bytes + MOEV_WORKSPACE_ALIGN - 1) / MOEV_WORKSPACE_ALIGN * MOEV_WORKSPACE_ALIGN;
+}
+
 size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32_t num_workers)
 {
     /* The list is there twice, because mixed order is not made in place. */
-    return sizeof(struct moev_run_state) + (size_t) num_workers * sizeof(cursor) +
-           (size_t) num_tasks * 2 * sizeof(moev_task *) +
-           ((size_t) num_experts + num_tasks) * sizeof(atomic_uint);
+    size_t bytes = sizeof(struct moev_run_state) + (size_t) num_tasks * 2 * sizeof(moev_task *) +
+                   ((size_t) num_experts + num_tasks) * sizeof(atomic_uint);
+    return align_up(bytes) + moev_rules_workspace_bytes(num_tasks, num_experts, num_workers);
 }
 
 moev_status moev_run_init(moev_run *run, void *workspace)
@@ -233,17 +225,14 @@ moev_status moev_run_init(moev_run *run, void *workspace)
 
     /* Largest alignment first, so there are no gaps. */
     struct moev_run_state *s = workspace;
-    s->cursors = (cursor *) (s + 1);
-    const moev_task **sorted = (const moev_task **) (s->cursors + run->num_workers);
+    const moev_task **sorted = (const moev_task **) (s + 1);
     const moev_task **list = sorted + run->num_tasks;
     s->unfinished = (atomic_uint *) (list + run->num_tasks);
-    s->progress = s->unfinished + run->num_experts;
+    s->started = s->unfinished + run->num_experts;
+    s->rules = NULL;
 
     atomic_init(&s->next, 0);
     atomic_init(&s->broken_rules, 0);
-    for (uint32_t h = 0; h < run->num_workers; h++) {
-        s->cursors[h].position = 0;
-    }
     for (uint32_t e = 0; e < run->num_experts; e++) {
         atomic_init(&s->unfinished[e], 0);
     }
@@ -251,10 +240,21 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     size_t gate_up = 0;
     for (uint32_t i = 0; i < run->num_tasks; i++) {
         const moev_task *task = &run->tasks[i];
-        atomic_init(&s->progress[i], 0);
+        atomic_init(&s->started[i], 0);
         if (task->stage == MOEV_GATE_UP) {
             gate_up++;
             atomic_fetch_add_explicit(&s->unfinished[task->expert], 1, memory_order_relaxed);
+        }
+    }
+
+    run->state = s;
+    run->list = NULL;
+    if (run->schedule->rules) {
+        size_t used = align_up((size_t) ((char *) (s->started + run->num_tasks) - (char *) s));
+        s->rules = (struct moev_rules_state *) ((char *) workspace + used);
+        status = moev_rules_init(run, s->rules);
+        if (status != MOEV_OK || !run->schedule->next_task) {
+            return status;
         }
     }
 
@@ -265,7 +265,6 @@ moev_status moev_run_init(moev_run *run, void *workspace)
         alternate(list + gate_up, sorted + gate_up, run->num_tasks - gate_up);
         run->list = list;
     }
-    run->state = s;
     return MOEV_OK;
 }
 
@@ -273,11 +272,11 @@ moev_status moev_run_init(moev_run *run, void *workspace)
 static bool start_task(const moev_run *run, const moev_task *task, uint32_t hart)
 {
     struct moev_run_state *s = run->state;
-    if (!may_run(run, task, hart)) {
+    /* Tasks that the rules handed out themselves need no check. */
+    if (run->schedule->next_task && s->rules && !moev_rules_allow(run, s->rules, task, hart)) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
     }
-    if (atomic_fetch_or_explicit(&s->progress[task - run->tasks], STARTED, memory_order_relaxed) &
-        STARTED) {
+    if (atomic_exchange_explicit(&s->started[task - run->tasks], 1, memory_order_relaxed)) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
         return false;
     }
@@ -307,7 +306,10 @@ static void end_task(const moev_run *run, const moev_task *task)
 static size_t start_offset(const moev_run *run, const moev_task *task, uint32_t hart)
 {
     size_t cuts = task->cut_bytes ? task->weight_bytes / task->cut_bytes : 0;
-    size_t apart = cuts ? run->schedule->start_apart % task->weight_bytes : 0;
+    const moev_schedule *schedule = run->schedule;
+    size_t start_apart =
+        schedule->rules ? schedule->rules->harts[hart].start_apart : schedule->start_apart;
+    size_t apart = cuts ? start_apart % task->weight_bytes : 0;
     return cuts ? hart * apart / task->cut_bytes % cuts * task->cut_bytes : 0;
 }
 
@@ -321,7 +323,9 @@ static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
     if (task && !moev_block_is_last(block)) {
         done = block->done + block->bytes;
     } else {
-        moev_next_task_fn next = schedule->next_task ? schedule->next_task : moev_next_shared;
+        moev_next_task_fn next = schedule->next_task ? schedule->next_task
+                                 : schedule->rules   ? moev_next_by_rules
+                                                     : moev_next_shared;
         task = next(run, schedule->state, hart);
         if (!task) {
             return false;
@@ -345,7 +349,7 @@ static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
 
 void moev_run_worker(const moev_run *run, uint32_t hart)
 {
-    const uint32_t blocks_ahead = run->schedule->blocks_ahead;
+    const uint32_t ahead = blocks_ahead(run->schedule, hart);
     const moev_worker *worker = &run->workers[hart];
 
     /* Blocks that are not run yet, oldest at `first`. */
@@ -362,7 +366,7 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
     MOEV_TRACE_BEGIN(traced, RUN, run->num_tasks);
 
     for (;;) {
-        while (more && count <= blocks_ahead) {
+        while (more && count <= ahead) {
             more = next_block(run, hart, &newest);
             if (!more) {
                 break;
@@ -409,7 +413,7 @@ moev_status moev_run_finish(const moev_run *run)
         return MOEV_ERR_TASKS;
     }
     for (uint32_t i = 0; i < run->num_tasks; i++) {
-        if (!(atomic_load_explicit(&s->progress[i], memory_order_relaxed) & STARTED)) {
+        if (!atomic_load_explicit(&s->started[i], memory_order_relaxed)) {
             return MOEV_ERR_TASKS;
         }
     }

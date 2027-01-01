@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "attention_fixture.h"
 #include "plain_moe.h"
+#include "rules_fixture.h"
 #include "test_support.h"
 
 #include <math.h>
@@ -124,10 +125,12 @@ static void test_same_bits(const moev_attention *layer)
         uint32_t harts = hart_counts[n];
         uint64_t matrix_harts[4] = {~0ull, 1, 1ull << (harts - 1), 1};
         uint32_t positions[MAX_HARTS] = {0};
+        rules_fixture f;
+        rules_masks(&f, matrix_harts, 4, true, harts);
         const moev_schedule schedules[] = {
             moev_default_schedule,
             {.order = MOEV_ORDER_LARGEST_FIRST},
-            {.blocks_ahead = 3, .order = MOEV_ORDER_AS_LISTED, .expert_harts = matrix_harts},
+            f.schedule,
             {.blocks_ahead = 1, .next_task = next_equal_split, .state = positions},
             {.block_bytes = 1536, .blocks_ahead = 2, .start_apart = 640},
             {.block_bytes = 2 * MOEV_PANEL_COLS}, /* the smallest blocks there are */
@@ -323,8 +326,9 @@ static void test_refusals(const moev_attention *layer)
     }
 
     static const uint64_t nobody[4] = {~0ull, ~0ull, ~0ull, 0};
-    moev_schedule schedule = {.expert_harts = nobody};
-    check_refused(layer, attention_x, &schedule, MOEV_ERR_NO_WORKER, "no hart for o");
+    rules_fixture f;
+    rules_masks(&f, nobody, 4, true, 3);
+    check_refused(layer, attention_x, &f.schedule, MOEV_ERR_NO_WORKER, "no hart for o");
     for (uint32_t matrix = 2; matrix <= 3; matrix++) {
         moev_schedule skips = {
             .order = MOEV_ORDER_AS_LISTED, .next_task = next_skips_last, .state = &matrix};

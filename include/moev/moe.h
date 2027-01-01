@@ -43,6 +43,7 @@ typedef struct {
     const float *x; /* x[token * width + input] */
     float *y;       /* y[token * width + output], overwritten */
     uint32_t tokens;
+    uint32_t layer_number; /* only for the rules of a schedule */
 
     const moev_schedule *schedule;
     const moev_worker *workers; /* indexed by hart */

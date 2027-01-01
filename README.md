@@ -139,10 +139,35 @@ moev_status status = moev_run_finish(&run);
 A task whose weights are larger than a block is cut into several. Its blocks run in
 order on one core.
 
-To schedule differently, fill in your own `moev_schedule`: the order of tasks, the
-size of blocks, how many to fetch ahead, which cores may run which expert, or a `next_task` function of
-your own. [firmware/schedule_check.c](firmware/schedule_check.c) shows both. See
-[ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change.
+To schedule differently, fill in your own `moev_schedule`. It can set the order of tasks,
+the size of blocks and how many to fetch ahead. For more control, give it rules or a
+`next_task` function. Rules are constant tables. In this example, core 0 runs nothing but down tasks,
+and core 1 starts with the busy experts:
+
+```c
+/* Experts with at least twice the average number of tokens, then all others. */
+static const moev_condition is_busy = {MOEV_FACT_LOAD, MOEV_AT_LEAST, 200};
+static const moev_list lists[] = {
+    {.when = &is_busy, .num_conditions = 1, .order = MOEV_ORDER_LARGEST_FIRST},
+    {.order = MOEV_ORDER_MIXED},
+};
+static const moev_take all[] = {{.list = 0}, {.list = 1}};
+static const moev_only down_only = {.kinds = 1u << MOEV_KIND_DOWN};
+static const moev_hart_rules cores[] = {
+    {.takes = all, .num_takes = 2, .only = 1}, /* entry 1 of `only` below */
+    {.takes = all, .num_takes = 2},
+};
+static const moev_rules rules = {
+    .lists = lists, .num_lists = 2,
+    .only = &down_only, .num_only = 1,
+    .harts = cores, .num_harts = 2,
+};
+static const moev_schedule schedule = {.rules = &rules};
+```
+
+[schedule.h](include/moev/schedule.h) explains every field, and `tests/test_rules.c` has more examples. See
+[ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change, and
+[ADR 0022](docs/adr/0022-schedule-rules.md) for the rules.
 
 ## Run a layer
 
