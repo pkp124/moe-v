@@ -13,9 +13,14 @@ typedef struct {
     /* False if any value is infinite or not a number. */
     bool (*all_finite)(const float *x, size_t count);
 
-    /* sums[e] = sum over i < width of router[i * experts + e] * x[i], added in
-     * the order of i. */
-    void (*route)(const float *router, size_t experts, size_t width, const float *x, float *sums);
+    /* sums[c] = factor * (sum over r < rows of table[r * stride + c] * x[r]) for
+     * c < cols, added in the order of r. */
+    void (*sum_rows)(const float *table, size_t stride, size_t cols, size_t rows, const float *x,
+                     float factor, float *sums);
+
+    /* Rotates the pairs a = x[i] and b = x[i + half]:
+     * x[i] = a * cosines[i] - b * sines[i], x[i + half] = b * cosines[i] + a * sines[i] */
+    void (*rotate)(float *x, const float *cosines, const float *sines, size_t half);
 
     /* Replaces x[i] by e^(x[i] - largest), and returns the total, added in the
      * order of i. */

@@ -9,7 +9,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { MAX = 300, EXTRA = 8, WIDTH = 37 };
+enum { MAX = 300, EXTRA = 8, ROWS = 37 };
 
 static const moev_float_ops *scalar = &moev_float_ops_scalar;
 static const moev_float_ops *ops;
@@ -230,26 +230,50 @@ static void test_scale_and_copy(size_t n)
     }
 }
 
-static void test_route(size_t experts, int kind)
+static void test_sum_rows(size_t cols, size_t stride, int kind)
 {
-    static float router[MAX * WIDTH];
-    float x[WIDTH];
+    static float table[(MAX + 40) * ROWS];
+    float x[ROWS];
     static pair p;
-    fill(router, experts * WIDTH, kind);
-    fill(x, WIDTH, kind);
+    float factor = kind == ORDINARY ? random_float(2.0f) : 1.0f;
+    fill(table, stride * ROWS, kind);
+    fill(x, ROWS, kind);
     fill_pair(&p, MAX, ORDINARY);
-    scalar->route(router, experts, WIDTH, x, p.expected);
-    ops->route(router, experts, WIDTH, x, p.got);
-    check_pair(&p, experts, true, "route", kind);
+    scalar->sum_rows(table, stride, cols, ROWS, x, factor, p.expected);
+    ops->sum_rows(table, stride, cols, ROWS, x, factor, p.got);
+    check_pair(&p, cols, true, "sum_rows", kind);
 
-    /* The order of the inputs and experts, against the definition. */
-    size_t e = experts / 2;
+    /* The order of rows and columns, against the definition. */
+    size_t c = cols / 2;
     float sum = 0.0f;
-    for (size_t i = 0; i < WIDTH; i++) {
-        sum += router[i * experts + e] * x[i];
+    for (size_t r = 0; r < ROWS; r++) {
+        sum += table[r * stride + c] * x[r];
     }
-    CHECK(experts == 0 || isnan(sum) || same_bits(&sum, &p.got[e], sizeof sum),
-          "expert %zu of %zu, kind %d", e, experts, kind);
+    sum *= factor;
+    CHECK(cols == 0 || isnan(sum) || same_bits(&sum, &p.got[c], sizeof sum),
+          "column %zu of %zu, %zu apart, kind %d", c, cols, stride, kind);
+}
+
+static void test_rotate(size_t half, int kind)
+{
+    static pair p;
+    static float x[MAX];
+    static float cosines[MAX];
+    static float sines[MAX];
+    fill(cosines, half, kind);
+    fill(sines, half, ORDINARY);
+    fill_pair(&p, 2 * half, kind);
+    memcpy(x, p.expected, sizeof x);
+    scalar->rotate(p.expected, cosines, sines, half);
+    ops->rotate(p.got, cosines, sines, half);
+    check_pair(&p, 2 * half, true, "rotate", kind);
+    for (size_t i = 0; i < half; i++) {
+        float low = x[i] * cosines[i] - x[i + half] * sines[i];
+        float high = x[i + half] * cosines[i] + x[i] * sines[i];
+        CHECK((isnan(low) || same_bits(&low, &p.got[i], sizeof low)) &&
+                  (isnan(high) || same_bits(&high, &p.got[i + half], sizeof high)),
+              "pair %zu of %zu, kind %d", i, half, kind);
+    }
 }
 
 /* Every 4099th float, so that all exponents and both signs are covered. */
@@ -285,7 +309,11 @@ int main(int argc, char **argv)
         }
         test_scale_and_copy(n);
         for (int kind = 0; kind < FIRST_BAD; kind++) {
-            test_route(n, kind);
+            test_sum_rows(n, n, kind);
+            test_sum_rows(n, n + 1 + n % 40, kind);
+            if (n <= MAX / 2) {
+                test_rotate(n, kind);
+            }
         }
     }
     test_whole_range();

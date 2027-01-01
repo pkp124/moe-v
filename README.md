@@ -6,7 +6,7 @@ each VLEN has its own kernel.
 
 **Status:** a small model of two MoE layers runs on QEMU and gem5. It gives the same
 bits on one core, on cores with one VLEN and on cores with both. Its weights are
-random, and it has no attention. On 16 simulated cores, sharing tasks through one list
+random. Attention is built and tested on its own, but not yet part of a model. On 16 simulated cores, sharing tasks through one list
 takes about half the time of an equal split for a prompt of 128 tokens. The design and
 its reasons are in [docs/design.md](docs/design.md).
 
@@ -37,7 +37,7 @@ cmake --workflow --preset qemu
 | --- | --- |
 | `qemu` | All kernels, each test at VLEN 128, 256, 512 and 1024 |
 | `qemu-gcc` | The same, built with GCC instead of Clang |
-| `host` | Layout, scalar kernel, runtime, layer and synthetic model on your machine, with the address and undefined behaviour sanitizers |
+| `host` | Layout, scalar kernel, runtime, MoE layer, attention and synthetic model on your machine, with the address and undefined behaviour sanitizers |
 | `host-tsan` | The same with the thread sanitizer, which finds data races |
 | `gem5` | Bare-metal firmware on the systems in `systems/`, with timing |
 

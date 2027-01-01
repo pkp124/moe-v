@@ -11,7 +11,8 @@
 
 #include <riscv_vector.h>
 
-/* How far ahead route() prefetches. 16 cache lines, as in the int8 kernels. */
+/* How far ahead sum_rows() prefetches, in the bytes that it reads. 16 cache lines,
+ * as in the int8 kernels. */
 enum { BYTES_AHEAD = 1024, LINE_BYTES = 64 };
 
 /* The largest |x[i]| as the bits of a float. Without the sign, bits have the
@@ -36,20 +37,41 @@ static bool all_finite(const float *x, size_t count)
     return largest_bits(x, count) < infinity_bits;
 }
 
-static void route(const float *router, size_t experts, size_t width, const float *x, float *sums)
+static void sum_rows(const float *table, size_t stride, size_t cols, size_t rows, const float *x,
+                     float factor, float *sums)
 {
-    for (size_t vl, first = 0; first < experts; first += vl) {
-        vl = __riscv_vsetvl_e32m8(experts - first);
+    for (size_t vl, first = 0; first < cols; first += vl) {
+        vl = __riscv_vsetvl_e32m8(cols - first);
+        const size_t bytes = vl * sizeof *table;
+        const size_t rows_ahead = bytes < BYTES_AHEAD ? BYTES_AHEAD / bytes : 1;
+        const size_t ahead = rows_ahead * stride * sizeof *table;
         vfloat32m8_t sum = __riscv_vfmv_v_f_f32m8(0.0f, vl);
-        const float *row = router + first;
-        for (size_t i = 0; i < width; i++, row += experts) {
-            for (size_t b = 0; b < vl * sizeof *row; b += LINE_BYTES) {
-                moev_prefetch((uintptr_t) row + BYTES_AHEAD + b);
+        const float *row = table + first;
+        for (size_t r = 0; r < rows; r++, row += stride) {
+            for (size_t b = 0; b < bytes; b += LINE_BYTES) {
+                moev_prefetch((uintptr_t) row + ahead + b);
             }
-            vfloat32m8_t product = __riscv_vfmul_vf_f32m8(__riscv_vle32_v_f32m8(row, vl), x[i], vl);
+            vfloat32m8_t product = __riscv_vfmul_vf_f32m8(__riscv_vle32_v_f32m8(row, vl), x[r], vl);
             sum = __riscv_vfadd_vv_f32m8(sum, product, vl);
         }
-        __riscv_vse32_v_f32m8(sums + first, sum, vl);
+        __riscv_vse32_v_f32m8(sums + first, __riscv_vfmul_vf_f32m8(sum, factor, vl), vl);
+    }
+}
+
+static void rotate(float *x, const float *cosines, const float *sines, size_t half)
+{
+    for (size_t vl, i = 0; i < half; i += vl) {
+        vl = __riscv_vsetvl_e32m4(half - i);
+        vfloat32m4_t a = __riscv_vle32_v_f32m4(x + i, vl);
+        vfloat32m4_t b = __riscv_vle32_v_f32m4(x + half + i, vl);
+        vfloat32m4_t c = __riscv_vle32_v_f32m4(cosines + i, vl);
+        vfloat32m4_t s = __riscv_vle32_v_f32m4(sines + i, vl);
+        vfloat32m4_t low = __riscv_vfsub_vv_f32m4(__riscv_vfmul_vv_f32m4(a, c, vl),
+                                                  __riscv_vfmul_vv_f32m4(b, s, vl), vl);
+        vfloat32m4_t high = __riscv_vfadd_vv_f32m4(__riscv_vfmul_vv_f32m4(b, c, vl),
+                                                   __riscv_vfmul_vv_f32m4(a, s, vl), vl);
+        __riscv_vse32_v_f32m4(x + i, low, vl);
+        __riscv_vse32_v_f32m4(x + half + i, high, vl);
     }
 }
 
@@ -215,7 +237,8 @@ static void copy(int8_t *out, const int8_t *x, size_t count)
 const moev_float_ops moev_float_ops_rvv = {
     .name = "float_ops_rvv",
     .all_finite = all_finite,
-    .route = route,
+    .sum_rows = sum_rows,
+    .rotate = rotate,
     .softmax = softmax,
     .scale = scale,
     .silu = silu,

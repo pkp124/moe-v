@@ -11,7 +11,7 @@
 #ifndef MOEV_MOE_H
 #define MOEV_MOE_H
 
-#include "moev/panels.h"
+#include "moev/linear.h"
 #include "moev/schedule.h"
 
 #include <stddef.h>
@@ -20,12 +20,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* A weight is its int8 value times the scale of its output. */
-typedef struct {
-    moev_panels_i8 weights;
-    const float *scales; /* one per output */
-} moev_linear_i8;
 
 typedef struct {
     moev_linear_i8 gate; /* width inputs, hidden outputs */

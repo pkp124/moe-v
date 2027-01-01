@@ -89,7 +89,8 @@ These are calculated from measured speeds. QEMU's speed varied by up to 50% betw
 
 ## Consequences
 
-- Attention needs one new vector function, or none: the router's sum gets a distance between rows as an argument.
+- Attention needs one new vector function, for the rotation. Its scores and sums use the router's sum, which gets a distance between rows and a factor as arguments.
+- With weights in DRAM, attention for the first token takes 6.6 million cycles on a core with VLEN 256 and 5.8 with VLEN 1024. Reading the weights limits both, as it does for the experts. With 255 earlier tokens it takes 1.2 and 1.0 million more ([measurements](../studies/olmoe-parts/README.md#attention-on-gem5)).
 - Computing several prompt tokens at once needs no mask. Each token only reads as many positions as came before it, and itself.
 - The sums of squares in normalization are added in order. That is four rows of 2,048 values for each layer and token. gem5 measures 1.9 cycles for each value at VLEN 256 and 0.6 at VLEN 1024, with 1,024 values in L1.
 - **Accuracy:** int8 could have lost too much. Models with this kind of feed-forward layer have a few tokens with very large values. [A study](https://arxiv.org/pdf/2405.14428) found that one scale for all tokens suffers from them, but that one scale for each token, as here, loses almost nothing. For OLMoE, the int8 model chooses the same next token as the published one in 93% of the cases, and its loss goes from 2.44 to 2.47 ([study](../studies/int8-accuracy/README.md)).

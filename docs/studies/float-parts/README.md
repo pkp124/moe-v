@@ -41,7 +41,7 @@ The scalar column is the layer as it was before, with the old router layout.
 
 ## Each function
 
-Cycles for each value, with data in L1. `kernel_speed` prints these in every run of the gem5 tests.
+Cycles for each value, with data in L1. `kernel_speed` prints these in every run of the gem5 tests. `route` is now called `sum_rows`, because attention uses it too.
 
 | Function | Scalar, VLEN 256 core | Vector, VLEN 256 | Vector, VLEN 1024 |
 | --- | --- | --- | --- |
