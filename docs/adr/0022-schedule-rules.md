@@ -70,3 +70,11 @@ Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
 - A limit also covers a core's share of routing, normalizing and adding results. Core 0 still makes the task lists and finds the best score of a model, whatever its limit.
 - At least one core must be allowed to do each of these shared jobs, and one the heads of attention. Otherwise the run is refused.
 - A `next_task` function still works, with or without rules. With rules, the runtime reports tasks that it gave to a core that may not run them.
+
+Million cycles for one layer of OLMoE's size on gem5 with 8 + 8 cores, from `schedules.c` in the [scheduling study](../studies/scheduling/README.md), with one random draw for each row:
+
+| Tokens | Before rules existed | Built-in schedule now | One mixed list, as rules |
+| --- | --- | --- | --- |
+| 1 | 4.98 | 4.97 (-0.1%) | 5.02 (+0.8%) |
+| 8 | 23.69 | 23.79 (+0.4%) | 23.65 (-0.2%) |
+| 32 | 39.00 | 39.23 (+0.6%) | 39.01 (0.0%) |
