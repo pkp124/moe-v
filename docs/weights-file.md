@@ -60,10 +60,10 @@ The cosine and sine at `[p][i]` are those of the angle p / theta^(2i / head widt
 
 | Result | When |
 | --- | --- |
-| `MOEV_ERR_FILE` | The first characters, version, panel width or a zero field are wrong, or the arrays don't end exactly where the file ends |
-| `MOEV_ERR_SHAPE` | The sizes don't make a model: one is 0 or too large, `width` can't be divided into pairs for each head, or the end token isn't in the vocabulary |
+| `MOEV_ERR_FILE` | The address is not aligned, the first characters, version, panel width or a zero field are wrong, or the arrays don't end exactly where the file ends |
+| `MOEV_ERR_SHAPE` | The sizes don't make a model: one is 0 or too large, `width` can't be divided into pairs for each head, a token uses more experts than there are, the end token isn't in the vocabulary, or the number added in normalization isn't above 0 |
 
-It doesn't look at the weights, because that would read the whole file. To find damage there, compare the SHA-256 that the converter prints.
+It doesn't look at the weights or the zeros between arrays, because that would read the whole file. To find damage there, compare the SHA-256 that the converter prints.
 
 ## Making it
 

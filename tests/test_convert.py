@@ -140,9 +140,15 @@ class ConvertTest(unittest.TestCase):
             "rms_norm_eps": 0.0,
             "num_hidden_layers": 0,
             "max_position_embeddings": 0,
+            "num_attention_heads": 0,
             "intermediate_size": 132105,
         }
-        for name, value in [*changes.items(), ("eos_token_id", 200), ("rms_norm_eps", np.nan)]:
+        for name, value in [
+            *changes.items(),
+            ("eos_token_id", 200),
+            ("rms_norm_eps", np.nan),
+            ("num_attention_heads", -6),
+        ]:
             with self.subTest(name, value=value), self.assertRaises(SystemExit):
                 convert.check(self.model.config | {name: value})
 
