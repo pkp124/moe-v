@@ -348,6 +348,77 @@ static void test_same_as_built_in(void)
     free(workspace_b);
 }
 
+/* A limit of a hart that takes nothing from a list must not change its order. */
+static void test_limit_elsewhere(void)
+{
+    rules_fixture f;
+    rules_simple(&f, 2);
+    f.only[0] = (moev_only){.first_expert = 4, .num_experts = 2};
+    f.harts[1].only = 1;
+    f.harts[1].num_takes = 0;
+    moev_run a = make_run(&f.schedule, 2);
+    moev_run b = make_run(&moev_default_schedule, 2);
+    void *workspace_a = new_workspace(&a);
+    void *workspace_b = new_workspace(&b);
+    CHECK(moev_run_init(&a, workspace_a) == MOEV_OK, "rules");
+    CHECK(moev_run_init(&b, workspace_b) == MOEV_OK, "built-in");
+    for (uint32_t i = 0; i <= TASKS; i++) {
+        CHECK(moev_next_by_rules(&a, NULL, 0) == moev_next_shared(&b, NULL, 0), "task %u", i);
+    }
+    free(workspace_a);
+    free(workspace_b);
+}
+
+enum { RACE_HARTS = 4, RACE_ROUNDS = 4000 };
+static pthread_barrier_t race_start;
+static moev_run race_run;
+static atomic_uint claims[TASKS];
+
+static void *claim_all(void *hart)
+{
+    for (uint32_t round = 0; round < RACE_ROUNDS; round++) {
+        pthread_barrier_wait(&race_start);
+        const moev_task *task;
+        while ((task = moev_next_by_rules(&race_run, NULL, *(uint32_t *) hart))) {
+            atomic_fetch_add_explicit(&claims[task - tasks], 1, memory_order_relaxed);
+        }
+        pthread_barrier_wait(&race_start);
+    }
+    return NULL;
+}
+
+/* Harts do nothing but take tasks from both ends of one list, to find tasks that are
+ * handed out twice or never. */
+static void test_races(void)
+{
+    rules_fixture f;
+    rules_simple(&f, RACE_HARTS);
+    f.takes[1][0].from_back = f.takes[3][0].from_back = true;
+    race_run = make_run(&f.schedule, RACE_HARTS);
+    void *workspace = new_workspace(&race_run);
+    CHECK(pthread_barrier_init(&race_start, NULL, RACE_HARTS + 1) == 0, "barrier");
+    pthread_t threads[RACE_HARTS];
+    uint32_t numbers[RACE_HARTS];
+    for (uint32_t h = 0; h < RACE_HARTS; h++) {
+        numbers[h] = h;
+        CHECK(pthread_create(&threads[h], NULL, claim_all, &numbers[h]) == 0, "thread %u", h);
+    }
+    for (uint32_t round = 0; round < RACE_ROUNDS; round++) {
+        CHECK(moev_run_init(&race_run, workspace) == MOEV_OK, "round %u", round);
+        pthread_barrier_wait(&race_start);
+        pthread_barrier_wait(&race_start);
+        for (uint32_t i = 0; i < TASKS; i++) {
+            uint32_t count = atomic_exchange(&claims[i], 0);
+            CHECK(count == 1, "round %u: task %u was handed out %u times", round, i, count);
+        }
+    }
+    for (uint32_t h = 0; h < RACE_HARTS; h++) {
+        CHECK(pthread_join(threads[h], NULL) == 0, "thread %u", h);
+    }
+    pthread_barrier_destroy(&race_start);
+    free(workspace);
+}
+
 static void test_one_kind(void)
 {
     enum { HARTS = 4, TOKENS = 10 };
@@ -462,6 +533,8 @@ int main(void)
     test_same_as_built_in();
     test_schedules_of_the_study();
     test_random_rules();
+    test_limit_elsewhere();
+    test_races();
     test_one_kind();
     test_processors();
     test_refusals();

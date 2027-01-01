@@ -318,13 +318,21 @@ static bool are_equal(const moev_task *a, const moev_task *b)
            a->cut_bytes == b->cut_bytes;
 }
 
+/* The limits of the harts that take from a list. Others must not split it. */
+static uint64_t limits_of(const moev_rules *rules, uint32_t list)
+{
+    uint64_t limits = 0;
+    for (uint32_t h = 0; h < rules->num_harts; h++) {
+        if (takes_from(&rules->harts[h], list)) {
+            limits |= (uint64_t) 1 << rules->harts[h].only;
+        }
+    }
+    return limits;
+}
+
 static uint32_t make_groups(const moev_run *run, struct moev_rules_state *s)
 {
     const moev_rules *rules = run->schedule->rules;
-    uint64_t in_use = 0; /* limits that no hart has must not split a list */
-    for (uint32_t h = 0; h < rules->num_harts; h++) {
-        in_use |= (uint64_t) 1 << rules->harts[h].only;
-    }
     const moev_task *end = run->tasks + run->num_tasks;
     uint32_t count = 0;
     for (const moev_task *task = run->tasks, *next; task < end; task = next) {
@@ -334,11 +342,12 @@ static uint32_t make_groups(const moev_run *run, struct moev_rules_state *s)
         for (uint32_t i = 0; i < rules->num_only; i++) {
             who |= (uint64_t) allows(&rules->only[i], task) << (i + 1);
         }
+        uint32_t list = list_of(run, s, task);
         s->groups[count++] = (group){
             .first = task,
             .count = (uint32_t) (next - task),
-            .list = list_of(run, s, task),
-            .who = who & in_use,
+            .list = list,
+            .who = who & limits_of(rules, list),
         };
     }
     return count;
