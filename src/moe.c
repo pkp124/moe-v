@@ -2,6 +2,7 @@
 
 #include "kernels/float_ops.h"
 #include "moev/matmul.h"
+#include "moev/trace.h"
 #include "workspace.h"
 
 #include <stdatomic.h>
@@ -175,6 +176,14 @@ static void choose_experts(struct moev_moe_state *s, const moev_moe *layer, cons
     }
 }
 
+/* Waits for all harts. */
+static void wait_for_all(const moev_moe_pass *pass, uint32_t hart)
+{
+    MOEV_TRACE_BEGIN(hart, BARRIER, pass->num_workers);
+    pass->barrier(pass->barrier_context);
+    MOEV_TRACE_END(hart, BARRIER);
+}
+
 /* The first token of a hart's share. */
 static uint32_t share_begin(const moev_moe_pass *pass, uint32_t hart)
 {
@@ -318,7 +327,9 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
      * start before this returns, because this task has not finished yet. */
     if (task->stage == MOEV_GATE_UP &&
         atomic_fetch_sub_explicit(&s->unfinished[task->expert], 1, memory_order_acq_rel) == 1) {
+        MOEV_TRACE_BEGIN(hart, MULTIPLY_GATE, task->expert, task->tokens);
         run_middle(pass, task->expert);
+        MOEV_TRACE_END(hart, MULTIPLY_GATE);
     }
 }
 
@@ -394,7 +405,7 @@ static void merge(const moev_moe_pass *pass, uint32_t hart)
     }
 }
 
-moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
+static moev_status forward(moev_moe_pass *pass, uint32_t hart)
 {
     if (hart == 0) {
         pass->status = check(pass);
@@ -404,25 +415,33 @@ moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
             atomic_init(&pass->state->out_of_range, 0);
         }
     }
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (pass->status != MOEV_OK) {
         return pass->status;
     }
 
+    const uint32_t first = share_begin(pass, hart);
+    const uint32_t tokens = share_begin(pass, hart + 1) - first;
+    MOEV_TRACE_BEGIN(hart, ROUTE, first, tokens);
     route(pass, hart);
-    pass->barrier(pass->barrier_context);
+    MOEV_TRACE_END(hart, ROUTE);
+    wait_for_all(pass, hart);
     if (hart == 0) {
+        MOEV_TRACE_BEGIN(hart, PREPARE, pass->tokens);
         pass->status = group(pass);
+        MOEV_TRACE_END(hart, PREPARE);
     }
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (pass->status != MOEV_OK) {
         return pass->status;
     }
 
     moev_run_worker(&pass->state->run, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
+    MOEV_TRACE_BEGIN(hart, MERGE, first, tokens);
     merge(pass, hart);
-    pass->barrier(pass->barrier_context);
+    MOEV_TRACE_END(hart, MERGE);
+    wait_for_all(pass, hart);
     if (hart == 0) {
         pass->status = moev_run_finish(&pass->state->run);
         if (pass->status == MOEV_OK &&
@@ -430,6 +449,14 @@ moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
             pass->status = MOEV_ERR_RANGE;
         }
     }
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     return pass->status;
+}
+
+moev_status moev_moe_forward(moev_moe_pass *pass, uint32_t hart)
+{
+    MOEV_TRACE_BEGIN(hart, MOE, pass->tokens);
+    moev_status status = forward(pass, hart);
+    MOEV_TRACE_END(hart, MOE);
+    return status;
 }

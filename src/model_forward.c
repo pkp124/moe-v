@@ -1,6 +1,7 @@
 #include "kernels/float_ops.h"
 #include "moev/kernel.h"
 #include "moev/model.h"
+#include "moev/trace.h"
 #include "products.h"
 #include "workspace.h"
 
@@ -74,9 +75,11 @@ static const moev_float_ops *float_ops(void)
     return moev_float_ops_for_vlen(moev_hart_vlen());
 }
 
-static void wait_for_all(const moev_model_pass *pass)
+static void wait_for_all(const moev_model_pass *pass, uint32_t hart)
 {
+    MOEV_TRACE_BEGIN(hart, BARRIER, pass->num_workers);
     pass->barrier(pass->barrier_context);
+    MOEV_TRACE_END(hart, BARRIER);
 }
 
 /* Ends the run with MOEV_ERR_RANGE if a value was infinite or not a number. */
@@ -151,8 +154,10 @@ static void between_steps(const moev_model_pass *pass, uint32_t hart, bool first
     const moev_float_ops *ops = float_ops();
     const size_t width = model->width;
     struct moev_model_state *s = pass->state;
+    size_t begin = (size_t) pass->num_tokens * hart / pass->num_workers;
     size_t end = (size_t) pass->num_tokens * (hart + 1) / pass->num_workers;
-    for (size_t t = (size_t) pass->num_tokens * hart / pass->num_workers; t < end; t++) {
+    MOEV_TRACE_BEGIN(hart, ADD_NORMALIZE, begin, end - begin);
+    for (size_t t = begin; t < end; t++) {
         float *x = s->x + t * width;
         if (first) {
             const float *embedding = model->embeddings + pass->tokens[t] * width;
@@ -162,6 +167,7 @@ static void between_steps(const moev_model_pass *pass, uint32_t hart, bool first
         }
         check_range(s, ops->normalize(x, norm, model->eps, width, s->h + t * width));
     }
+    MOEV_TRACE_END(hart, ADD_NORMALIZE);
 }
 
 /* Sets up the output matrix, for the last token only. */
@@ -207,13 +213,34 @@ static moev_status finish(moev_model_pass *pass)
     return MOEV_OK;
 }
 
-moev_status moev_model_forward(moev_model_pass *pass, uint32_t hart)
+/* Multiplies by the output matrix and finds the best score. */
+static moev_status choose_next(moev_model_pass *pass, uint32_t hart)
+{
+    if (hart == 0) {
+        MOEV_TRACE_BEGIN(hart, PREPARE, 1);
+        pass->status = prepare_output(pass);
+        MOEV_TRACE_END(hart, PREPARE);
+    }
+    wait_for_all(pass, hart);
+    if (pass->status != MOEV_OK) {
+        return pass->status;
+    }
+    moev_run_worker(&pass->state->output.run, hart);
+    wait_for_all(pass, hart);
+    if (hart == 0) {
+        pass->status = finish(pass);
+    }
+    wait_for_all(pass, hart);
+    return pass->status;
+}
+
+static moev_status forward(moev_model_pass *pass, uint32_t hart)
 {
     const moev_model *model = pass->model;
     if (hart == 0) {
         pass->status = begin(pass);
     }
-    wait_for_all(pass);
+    wait_for_all(pass, hart);
     if (pass->status != MOEV_OK) {
         return pass->status;
     }
@@ -221,21 +248,23 @@ moev_status moev_model_forward(moev_model_pass *pass, uint32_t hart)
     struct moev_model_state *s = pass->state;
     for (uint32_t i = 0; i < model->num_layers; i++) {
         const moev_model_layer *layer = &model->layers[i];
+        MOEV_TRACE_BEGIN(hart, LAYER, i);
         between_steps(pass, hart, i == 0, layer->attention_norm);
         if (hart == 0) {
             prepare_attention(pass, i);
         }
         /* The parts begin with a wait of their own, but don't promise it. */
-        wait_for_all(pass);
+        wait_for_all(pass, hart);
         moev_status status = moev_attention_forward(&s->attention, hart);
         if (status == MOEV_OK) {
             between_steps(pass, hart, false, layer->moe_norm);
             if (hart == 0) {
                 s->moe.layer = &layer->moe;
             }
-            wait_for_all(pass);
+            wait_for_all(pass, hart);
             status = moev_moe_forward(&s->moe, hart);
         }
+        MOEV_TRACE_END(hart, LAYER);
         if (status != MOEV_OK) { /* the same for all harts */
             if (hart == 0) {
                 pass->status = status;
@@ -245,19 +274,17 @@ moev_status moev_model_forward(moev_model_pass *pass, uint32_t hart)
     }
 
     between_steps(pass, hart, false, model->norm);
-    wait_for_all(pass);
-    if (hart == 0) {
-        pass->status = prepare_output(pass);
-    }
-    wait_for_all(pass);
-    if (pass->status != MOEV_OK) {
-        return pass->status;
-    }
-    moev_run_worker(&s->output.run, hart);
-    wait_for_all(pass);
-    if (hart == 0) {
-        pass->status = finish(pass);
-    }
-    wait_for_all(pass);
-    return pass->status;
+    wait_for_all(pass, hart);
+    MOEV_TRACE_BEGIN(hart, OUTPUT, model->words);
+    moev_status status = choose_next(pass, hart);
+    MOEV_TRACE_END(hart, OUTPUT);
+    return status;
+}
+
+moev_status moev_model_forward(moev_model_pass *pass, uint32_t hart)
+{
+    MOEV_TRACE_BEGIN(hart, PASS, pass->cache->length, pass->num_tokens);
+    moev_status status = forward(pass, hart);
+    MOEV_TRACE_END(hart, PASS);
+    return status;
 }

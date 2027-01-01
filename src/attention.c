@@ -3,6 +3,7 @@
 #include "float_math.h"
 #include "kernels/float_ops.h"
 #include "moev/kernel.h"
+#include "moev/trace.h"
 #include "products.h"
 #include "workspace.h"
 
@@ -136,6 +137,14 @@ static void check_range(struct moev_attention_state *s, bool finite)
     }
 }
 
+/* Waits for all harts. */
+static void wait_for_all(const moev_attention_pass *pass, uint32_t hart)
+{
+    MOEV_TRACE_BEGIN(hart, BARRIER, pass->num_workers);
+    pass->barrier(pass->barrier_context);
+    MOEV_TRACE_END(hart, BARRIER);
+}
+
 /* Where the share of a hart starts, if all get the same part of `count`. */
 static size_t share_begin(const moev_attention_pass *pass, size_t count, uint32_t hart)
 {
@@ -187,11 +196,14 @@ static void quantize(const moev_attention_pass *pass, const float *x, uint32_t h
 {
     const size_t width = pass->layer->width;
     struct moev_attention_state *s = pass->state;
+    size_t begin = share_begin(pass, pass->tokens, hart);
     size_t end = share_begin(pass, pass->tokens, hart + 1);
-    for (size_t t = share_begin(pass, pass->tokens, hart); t < end; t++) {
+    MOEV_TRACE_BEGIN(hart, QUANTIZE, begin, end - begin);
+    for (size_t t = begin; t < end; t++) {
         check_range(
             s, float_ops()->quantize(x + t * width, width, s->rows + t * width, &s->scales[t]));
     }
+    MOEV_TRACE_END(hart, QUANTIZE);
 }
 
 static void normalize(const moev_attention_pass *pass, uint32_t hart)
@@ -199,13 +211,16 @@ static void normalize(const moev_attention_pass *pass, uint32_t hart)
     const moev_attention *layer = pass->layer;
     const size_t width = layer->width;
     struct moev_attention_state *s = pass->state;
+    size_t begin = share_begin(pass, pass->tokens, hart);
     size_t end = share_begin(pass, pass->tokens, hart + 1);
-    for (size_t t = share_begin(pass, pass->tokens, hart); t < end; t++) {
+    MOEV_TRACE_BEGIN(hart, NORMALIZE, begin, end - begin);
+    for (size_t t = begin; t < end; t++) {
         float *q = s->q + t * width;
         float *k = s->k + t * width;
         check_range(s, float_ops()->normalize(q, layer->q_norm, layer->eps, width, q));
         check_range(s, float_ops()->normalize(k, layer->k_norm, layer->eps, width, k));
     }
+    MOEV_TRACE_END(hart, NORMALIZE);
 }
 
 /* Rotates q and k and stores the keys and values, for a hart's share of the
@@ -219,9 +234,11 @@ static void store(const moev_attention_pass *pass, uint32_t hart)
     const size_t inputs = layer->width / layer->heads;
     const size_t half = inputs / 2;
     const size_t stride = row_length(pass->cache->capacity);
+    const size_t begin = share_begin(pass, layer->heads, hart);
     const size_t end = share_begin(pass, layer->heads, hart + 1);
 
-    for (size_t head = share_begin(pass, layer->heads, hart); head < end; head++) {
+    MOEV_TRACE_BEGIN(hart, STORE, begin, end - begin);
+    for (size_t head = begin; head < end; head++) {
         float *keys = head_keys(pass, head);
         float *values = head_values(pass, head);
         for (size_t t = 0; t < pass->tokens; t++) {
@@ -237,6 +254,7 @@ static void store(const moev_attention_pass *pass, uint32_t hart)
             }
         }
     }
+    MOEV_TRACE_END(hart, STORE);
 }
 
 /* Computes heads until none are left. */
@@ -259,12 +277,14 @@ static void attend(const moev_attention_pass *pass, uint32_t hart)
         size_t first = t * layer->width + head * inputs;
         size_t positions = pass->cache->length + t + 1;
 
+        MOEV_TRACE_BEGIN(hart, HEAD, t, head);
         ops->sum_rows(head_keys(pass, head), stride, positions, inputs, s->q + first, factor,
                       scores);
         check_range(s, ops->all_finite(scores, positions)); /* softmax would hide it */
         float total = ops->softmax(scores, positions);
         ops->sum_rows(head_values(pass, head), inputs, inputs, positions, scores, 1.0f / total,
                       s->heads + first);
+        MOEV_TRACE_END(hart, HEAD);
     }
 }
 
@@ -277,43 +297,50 @@ static void check_results(const moev_attention_pass *pass, uint32_t hart)
                 float_ops()->all_finite(pass->y + begin * width, (end - begin) * width));
 }
 
-moev_status moev_attention_forward(moev_attention_pass *pass, uint32_t hart)
+static moev_status forward(moev_attention_pass *pass, uint32_t hart)
 {
     if (hart == 0) {
         pass->status = check(pass);
         if (pass->status == MOEV_OK) {
+            MOEV_TRACE_BEGIN(hart, PREPARE, pass->tokens);
             pass->status = begin(pass);
+            MOEV_TRACE_END(hart, PREPARE);
         }
     }
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (pass->status != MOEV_OK) {
         return pass->status;
     }
 
     quantize(pass, pass->x, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     moev_run_worker(&pass->state->qkv.run, hart);
-    pass->barrier(pass->barrier_context);
-    moev_status status = hart == 0 ? prepare_output(pass) : MOEV_OK;
+    wait_for_all(pass, hart);
+    moev_status status = MOEV_OK;
+    if (hart == 0) {
+        MOEV_TRACE_BEGIN(hart, PREPARE, pass->tokens);
+        status = prepare_output(pass);
+        MOEV_TRACE_END(hart, PREPARE);
+    }
     normalize(pass, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (hart == 0) {
         pass->status = status;
     }
     store(pass, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (pass->status != MOEV_OK) {
         return pass->status;
     }
 
     attend(pass, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     quantize(pass, pass->state->heads, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     moev_run_worker(&pass->state->output.run, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     check_results(pass, hart);
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     if (hart == 0) {
         pass->status = moev_run_finish(&pass->state->output.run);
         if (pass->status == MOEV_OK &&
@@ -324,6 +351,14 @@ moev_status moev_attention_forward(moev_attention_pass *pass, uint32_t hart)
             pass->cache->length += pass->tokens;
         }
     }
-    pass->barrier(pass->barrier_context);
+    wait_for_all(pass, hart);
     return pass->status;
+}
+
+moev_status moev_attention_forward(moev_attention_pass *pass, uint32_t hart)
+{
+    MOEV_TRACE_BEGIN(hart, ATTENTION, pass->cache->length, pass->tokens);
+    moev_status status = forward(pass, hart);
+    MOEV_TRACE_END(hart, ATTENTION);
+    return status;
 }

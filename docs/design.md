@@ -159,6 +159,19 @@ The runtime is told how much fast memory each core has: its scratchpad or half o
 
 A DMA engine will fill the scratchpads while cores compute. It does not see cached data, so the copy functions clean and invalidate cache lines. See [ADR 0011](adr/0011-dma.md).
 
+## Tracing
+
+```mermaid
+flowchart LR
+    tp["Trace points in the<br/>runtime and the layers"] --> b[("Buffer, one part<br/>for each core")]
+    ln["Linker:<br/>place and size"] -.-> b
+    b -- "copy of the memory" --> t["tools/read_trace.py"]
+    t --> ctf["CTF folder:<br/>Babeltrace, Trace Compass"]
+    t --> pf["JSON:<br/>Perfetto"]
+```
+
+Trace points mark the start and end of passes, layers, tasks, blocks and waits. A program without a buffer records nothing. See [how to trace](tracing.md) and [ADR 0021](adr/0021-tracing.md).
+
 ## Prototype steps
 
 ```mermaid

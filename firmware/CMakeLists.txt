@@ -1,5 +1,7 @@
 include(MoevFirmware)
 
+set(MOEV_TRACE_BYTES 0 CACHE STRING "Trace buffer of every firmware, in bytes. 0: none")
+
 if(BUILD_TESTING AND NOT MOEV_GEM5)
   message(WARNING "gem5.opt not found, so the firmware is built but not tested. Set MOEV_GEM5.")
 endif()
@@ -41,6 +43,19 @@ foreach(system IN ITEMS 1n 1n1w)
   moev_share_test_sources(forward_check_${system} small_text.c plain_moe.c)
   target_link_libraries(forward_check_${system} PRIVATE MoeV::model moev_small_model)
 endforeach()
+
+# One test always records, and checks the recording.
+if(NOT MOEV_TRACE_BYTES)
+  moev_add_trace_buffer(forward_check_1n1w 1048576)
+endif()
+if(TEST forward_check.1n1w)
+  set_tests_properties(forward_check.1n1w PROPERTIES FIXTURES_SETUP firmware_trace)
+  add_test(NAME trace.1n1w
+           COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/check_trace.py"
+                   "${CMAKE_CURRENT_BINARY_DIR}/forward_check_1n1w.m5out/moev_trace.bin" 2)
+  set_tests_properties(trace.1n1w PROPERTIES FIXTURES_REQUIRED firmware_trace LABELS "gem5")
+endif()
+
 foreach(system IN LISTS all_systems)
   moev_share_test_sources(model_check_${system} synthetic_model.c plain_moe.c)
 endforeach()
