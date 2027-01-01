@@ -1,4 +1,4 @@
-/* Runs the small random model with threads in place of harts. test_reference.py
+/* Runs the small random model with threads in place of harts. tools/olmoe/compare.py
  * checks that the results are right, and this that they are always the same. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "plain_moe.h"

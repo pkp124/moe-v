@@ -86,7 +86,7 @@ Against double precision with weights that were not quantized, the error on smal
 
 ## Running OLMoE
 
-Step 4 adds the parts around the MoE layer. `moev_model_forward()` in `moev/model.h` turns token numbers into the next token. It runs a small random model in CI. Running the published OLMoE against its reference is the last part, [issue 11](https://github.com/pkp124/moe-v/issues/11).
+Step 4 adds the parts around the MoE layer. `moev_model_forward()` in `moev/model.h` turns token numbers into the next token. CI runs a small random model with it, and the README explains how to run the published one.
 
 ```mermaid
 flowchart LR
@@ -107,7 +107,7 @@ Every core calls `moev_model_forward()`. Between the parts, each core takes an e
 
 The keys and values of all layers have one length. It grows only when a whole run succeeds, so a run that fails can be repeated.
 
-The small model has the structure of OLMoE, and its choices are compared with the code of transformers. MoeV makes the same choice in all clear cases, and how far each choice wins differs by at most 0.0011 ([test](../tests/test_reference.py)).
+The small model has the structure of OLMoE, and its choices are compared with the code of transformers. MoeV makes the same choice in all clear cases, and how far each choice wins differs by at most 0.0011 ([`tools/olmoe/compare.py`](../tools/olmoe/compare.py)).
 
 All cores compute attention together, and wait for each other after each step:
 
@@ -175,7 +175,7 @@ flowchart LR
 | 3 | The shared list beats an equal split and stays within 15% of the ideal time, with 128 tokens and weights fetched by the kernels |
 | 4 | Next-token choices match a reference run of the same quantized model wherever it wins clearly, and in at least 120 of 128 cases ([why](studies/int8-accuracy/README.md#the-reference-run)) |
 
-Steps 1 and 2 pass. Step 3 passes in part: the shared list takes 47% less time than an equal split with 128 tokens, but 1.38 times the ideal time. The time is lost inside the tasks, not by the schedule ([ADR 0013](adr/0013-scheduling.md#comparison-on-gem5)). The synthetic model in `tests/synthetic_model.c` processes a prompt of 12 tokens and then generates 5, one at a time. It gives the same bits on six gem5 systems, from one core to two of each VLEN, and on x86 and QEMU.
+Steps 1, 2 and 4 pass. Step 3 passes in part: the shared list takes 47% less time than an equal split with 128 tokens, but 1.38 times the ideal time. The time is lost inside the tasks, not by the schedule ([ADR 0013](adr/0013-scheduling.md#comparison-on-gem5)). The synthetic model in `tests/synthetic_model.c` processes a prompt of 12 tokens and then generates 5, one at a time. It gives the same bits on six gem5 systems, from one core to two of each VLEN, and on x86 and QEMU. In step 4, OLMoE makes all 63 clear choices and 125 of all 128 like the reference, with the same results at VLEN 256 and 1024.
 
 ## Known limits
 

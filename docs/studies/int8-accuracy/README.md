@@ -30,6 +30,8 @@ The same run counts how many tokens choose each expert. The busiest one of a lay
 
 So MoeV is given the tokens of the reference, one after the other, and its choice after each is compared. **It passes if all clear choices are the same, and at most 8 of the 128 differ.**
 
+**Result:** at VLEN 256 and at VLEN 1024, MoeV makes the same choice in all 63 clear cases and in 125 of all 128. That is as many different ones as expected. The reference won those three by 0.014, 0.206 and 0.014. The margins differ from the recorded ones by 0.86 at most. The two vector lengths print exactly the same numbers.
+
 `mistakes.py` puts mistakes into the reference model, to see which ones this finds:
 
 | Mistake | Clear choices that differ, of 63 | All that differ, of 128 | Found |

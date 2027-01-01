@@ -18,7 +18,7 @@
 </div></header>
 <main id="main">
 <h2>From words to numbers</h2>
-<p>A model works on <b>tokens</b>, which are words or pieces of words. Each token becomes a list of numbers, a <b>vector</b>. In OLMoE, the model that MoeV works towards, it has 2,048 numbers. The model changes these vectors layer by layer, and at the end uses the last one to score every token that could come next.</p>
+<p>A model works on <b>tokens</b>, which are words or pieces of words. Each token becomes a list of numbers, a <b>vector</b>. In OLMoE, the first real model that MoeV runs, it has 2,048 numbers. The model changes these vectors layer by layer, and at the end uses the last one to score every token that could come next.</p>
 <p>The hard part is context. What “it” means depends on the other words, so the vectors have to exchange information. How they do that is the story of the last decade.</p>
 
 <h2>Before 2017, models read word by word</h2>
