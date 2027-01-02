@@ -1,0 +1,6 @@
+# Divided in advance, the same amount of work for every core.
+schema: 1
+name: fixed_equally
+
+cut: none
+take: { lists: core, divide: equal, help: none }

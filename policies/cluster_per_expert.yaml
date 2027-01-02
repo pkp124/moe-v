@@ -1,0 +1,5 @@
+# Cores that share a cache work on one expert together.
+schema: 1
+name: cluster_per_expert
+
+take: { lists: cluster, divide: experts, help: none }

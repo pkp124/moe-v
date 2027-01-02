@@ -1,0 +1,6 @@
+# One core of each cluster does no matrices.
+schema: 1
+name: helper_core
+
+groups: { helper: { pick: 1, of: cluster, at_most: 1/4 } }
+filter: [{ cores: helper, only: [scores, shares] }]

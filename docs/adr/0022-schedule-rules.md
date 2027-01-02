@@ -1,6 +1,6 @@
 # 0022. Describe schedules with rules that are applied after routing
 
-**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The [design of schedule policies](https://github.com/pkp124/moe-v/issues/16#issuecomment-8293713162) was accepted on 2027-01-02. The tool that reads policy files, split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
+**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The [design of schedule policies](https://github.com/pkp124/moe-v/issues/16#issuecomment-8293713162) was accepted on 2027-01-02. [tools/policy.py](../policies.md) reads policy files. Split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
 
 ## Context
 

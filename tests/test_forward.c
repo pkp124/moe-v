@@ -1,6 +1,7 @@
 /* Runs the small random model with threads in place of harts. tools/olmoe/compare.py
  * checks that the results are right, and this that they are always the same. */
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
+#include "all_policies.h"       /* made by CMake */
 #include "moev/trace.h"
 #include "plain_moe.h"
 #include "rules_fixture.h"
@@ -157,6 +158,24 @@ static void test_same_bits(const moev_model *model)
             }
             free(cache.memory);
         }
+    }
+}
+
+/* Schedules that tools/policy.py made, for four harts. */
+static void test_policies(const moev_model *model)
+{
+    for (size_t i = 0; i < sizeof all_policies / sizeof all_policies[0]; i++) {
+        small_result result;
+        memset(&result, 0xff, sizeof result);
+        moev_attention_cache cache = new_cache(model, SMALL_TOKENS);
+        moev_model_pass pass = {.model = model,
+                                .cache = &cache,
+                                .moe_schedule = all_policies[i],
+                                .matrix_schedule = all_policies[i]};
+        CHECK(run(pass, 4, i % 2 ? 1 : SMALL_PROMPT, &result) == MOEV_OK, "policy %zu", i);
+        CHECK(plain_checksum(&result, sizeof result) == small_checksum, "policy %zu: other bits",
+              i);
+        free(cache.memory);
     }
 }
 
@@ -412,6 +431,7 @@ int main(int argc, char **argv)
     }
     moev_model model = load();
     test_same_bits(&model);
+    test_policies(&model);
     test_refusals(&model);
     test_out_of_range(&model);
     test_equal_scores(&model);

@@ -1,0 +1,5 @@
+schema: 1
+name: few_cores_when_memory_limits
+
+groups: { resting: { pick: 1/2, of: cluster } }
+filter: [{ cores: resting, only: [], when: limited_by == memory }]

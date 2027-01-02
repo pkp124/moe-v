@@ -1,0 +1,7 @@
+# The proposed default.
+schema: 1
+name: balanced
+
+cut: { until: share_left <= 1/2 }
+prefer: [near_weights]
+take: { lists: memory }

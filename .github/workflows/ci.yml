@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build clang gcc-14-riscv64-linux-gnu qemu-user python3-numpy \
-            babeltrace2
+            python3-yaml babeltrace2
       - run: cmake --workflow --preset ${{ matrix.preset }}
 
   # Runs the firmware on systems with one and with several vector lengths. gem5
@@ -47,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build clang lld m4 scons python3-dev zlib1g-dev \
-            libgoogle-perftools-dev python3-numpy babeltrace2
+            libgoogle-perftools-dev python3-numpy python3-yaml babeltrace2
       - name: Build the firmware
         run: |
           cmake --preset gem5 -DMOEV_GEM5="$GEM5_DIR/gem5.opt"

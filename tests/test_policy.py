@@ -1,0 +1,444 @@
+"""Tests tools/policy.py: python3 test_policy.py <C compiler> <include folder> <sources...>
+
+Makes the tables of every policy for systems from 1 to 512 cores, hands out the tasks of some
+model layers with the real runtime (policy_run.c), and checks that the cores did what each policy
+means. The checks know the systems from SYSTEMS below, and not from the tool.
+"""
+
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import policy as tool  # noqa: E402
+
+POLICIES = sorted((ROOT / "policies").glob("*.yaml"))
+# Clusters: cores, VLEN and memory. Each has an L2, or a scratchpad.
+N, W = 256, 1024
+SYSTEMS = {
+    "one core": [(1, N, 0)],
+    "1 narrow + 1 wide": [(1, N, 0), (1, W, 0)],
+    "4 equal": [(4, N, 0)],
+    "8 narrow + 8 wide": [(8, N, 0), (8, W, 0)],
+    "8 narrow + 1 wide": [(4, N, 0), (4, N, 0), (1, W, 0)],
+    "16 clusters of 8": [(8, N, 0), (8, W, 0)] * 8,
+    "scratchpads": [(4, W, 0), (4, W, 0)],
+    "two memories": [(8, W, 0), (8, W, 0), (8, W, 1), (8, W, 1)],
+    "four memories": [(8, W, m) for m in range(4)],
+    "mixed memories": [(8, N, 0), (8, W, 1)],
+    "512 cores": [(8, N, 0), (8, W, 0)] * 32,
+}
+MODELS = {  # experts, chosen, width, hidden, layers
+    "olmoe": (64, 8, 2048, 1024, 16),
+    "mixtral": (8, 2, 4096, 14336, 32),
+    "qwen3": (128, 8, 2048, 768, 48),
+}
+GATE, UP, DOWN, Q, K, V, O, OUTPUT = range(8)
+PANELS = 8
+SPEED = {N: 479, W: 1128}
+
+
+def system_file(clusters):
+    memories = sorted({m for _, _, m in clusters})
+    pads = clusters == SYSTEMS["scratchpads"]
+    cores, memory = {}, {}
+    for i, (count, vlen, m) in enumerate(clusters):
+        cores[f"c{i}"] = {"id": i, "count": count, "isa": "rv64gcv", "vlen": vlen}
+        if pads:
+            memory[f"pad{i}"] = {"id": 8 + i, "kind": "scratchpad", "per": "class", "size": "1MB",
+                                 "latency": 2, "base": i << 20, "cores": [f"c{i}"]}  # fmt: skip
+        else:
+            memory[f"l1_{i}"] = {"kind": "cache", "per": "core", "size": {f"c{i}": "32kB"},
+                                 "latency": 2, "next": f"l2_{i}"}  # fmt: skip
+            memory[f"l2_{i}"] = {"kind": "cache", "per": "class", "size": {f"c{i}": "256kB"},
+                                 "latency": 10, "next": f"dram{m}"}  # fmt: skip
+    for m in memories:
+        memory[f"dram{m}"] = {"id": m, "kind": "dram", "type": "LPDDR5_6400", "channels": 2,
+                              "base": (m + 2) << 30, "size": "1GB"}  # fmt: skip
+    return {"schema": 2, "name": "test", "cores": cores, "memory": memory}
+
+
+class Cores:
+    """What the checks know about a system."""
+
+    def __init__(self, clusters):
+        self.vlen, self.cluster, self.memory = [], [], []
+        for i, (count, vlen, m) in enumerate(clusters):
+            self.vlen += [vlen] * count
+            self.cluster += [i] * count
+            self.memory += [m] * count
+        self.all = range(len(self.vlen))
+        self.sizes = [count for count, _, _ in clusters]
+        self.mixed = len(set(self.vlen)) > 1
+        self.fast = {c for c in self.all if self.mixed and self.vlen[c] == W}
+        self.slow = {c for c in self.all if self.mixed and self.vlen[c] == N}
+        self.speed = [SPEED[v] for v in self.vlen]
+
+
+def make_runs(model, tokens, layer):
+    """The runs of one layer and of the output matrix: (layer, batch, groups of equal tasks)."""
+    experts, chosen, width, hidden, layers = MODELS[model]
+    rng = np.random.default_rng(1)
+    p = 1 / np.arange(1, experts + 1) ** 0.8
+    counts = defaultdict(int)
+    for _ in range(tokens):
+        for e in rng.choice(experts, chosen, replace=False, p=p / p.sum()):
+            counts[int(e)] += 1
+    matrix = width * width // PANELS
+    moe = [
+        (e, kind, n, hidden * width // PANELS, PANELS)
+        for e, n in sorted(counts.items()) for kind in (GATE, UP, DOWN)
+    ]  # fmt: skip
+    return [
+        (layer, tokens, [(k - Q, k, tokens, matrix, PANELS) for k in (Q, K, V)]),
+        (layer, tokens, [(3, O, tokens, matrix, PANELS)]),
+        (layer, tokens, moe),
+        (layers, 1, [(4, OUTPUT, 1, 4 * matrix, PANELS)]),
+    ]
+
+
+class Trace:
+    """What every core took in one run, in order."""
+
+    def __init__(self, text, run):
+        self.layer, self.batch, groups = run
+        self.tasks = [(e, k, n, n * b) for e, k, n, b, panels in groups for _ in range(panels)]
+        self.steps = [tuple(map(int, s.split(","))) for s in text.split()]
+        tokens = {e: n for e, _, n, _, _ in groups}
+        self.average = sum(tokens.values()) / len(tokens)
+        self.moe = groups[0][1] == GATE
+        self.stages = [[(c, self.tasks[t]) for c, t in self.steps if (self.tasks[t][1] == DOWN) == d]
+                       for d in (False, True)]  # fmt: skip
+
+    def busy(self, task):
+        return self.moe and task[2] >= 2 * self.average
+
+
+# ---- What each policy means -------------------------------------------------------------------
+
+
+def mixed_order(t, cores):
+    for stage in t.stages:
+        works = sorted((task[3] for _, task in stage), reverse=True)
+        n = len(works)
+        wanted = [works[i // 2] if i % 2 == 0 else works[n - 1 - i // 2] for i in range(n)]
+        assert [task[3] for _, task in stage] == wanted
+
+
+def largest_first(t, cores):
+    for stage in t.stages:
+        works = [task[3] for _, task in stage]
+        assert works == sorted(works, reverse=True)
+
+
+def two_ends(t, cores):
+    if not cores.slow:
+        return largest_first(t, cores)
+    for stage in t.stages:
+        slow = [task[3] for c, task in stage if c in cores.slow]
+        fast = [task[3] for c, task in stage if c in cores.fast]
+        assert slow == sorted(slow) and fast == sorted(fast, reverse=True)
+        assert not slow or not fast or max(slow) <= min(fast)
+
+
+def planned(speeds):
+    def check(t, cores):
+        for stage in t.stages:
+            speed = [s if speeds else 1 for s in cores.speed]
+            load = [0] * len(speed)
+            for c, task in stage:
+                load[c] += task[3]
+            most = max((task[3] for _, task in stage), default=0)
+            best = sum(load) / sum(speed)
+            # Greedy: nobody ends later than the average and one task of the slowest core.
+            assert max(x / s for x, s in zip(load, speed)) <= best + most / min(speed) + 1e-9
+
+    return check
+
+
+def expert_stays(place):
+    def check(t, cores):
+        seen = defaultdict(set)
+        for c, t_index in t.steps:
+            seen[t.tasks[t_index][0]].add(getattr(cores, place)[c] if place else c)
+        assert all(len(s) == 1 for s in seen.values())
+
+    return check
+
+
+def fast_start_busy(t, cores):
+    for stage in t.stages if cores.fast else []:
+        for i, (c, task) in enumerate(stage):
+            left = [t.busy(x) for _, x in stage[i:]]
+            if c in cores.fast:
+                assert t.busy(task) or not any(left)
+            else:
+                assert not t.busy(task) or all(left)
+
+
+def busy_stays_on_fast(t, cores):
+    assert all(c in cores.fast for stage in t.stages for c, x in stage if t.busy(x)) or not cores.fast
+
+
+def runs_only(kinds, harts):
+    """In each part of the system, `harts(cores)` cores run nothing but these kinds."""
+
+    def check(t, cores):
+        limited = harts(cores)
+        assert all(x[1] in kinds for stage in t.stages for c, x in stage if c in limited)
+
+    return check
+
+
+def first_of_clusters(cores):
+    first, found = 0, set()
+    for size in cores.sizes:
+        found |= {first} if size >= 4 else set()
+        first += size
+    return found
+
+
+def one_core(cores):
+    return {0} if len(cores.all) > 1 else set()
+
+
+def one_cluster(cores):
+    return set(range(cores.sizes[0])) if 2 * cores.sizes[0] <= len(cores.all) else set()
+
+
+def half_of_clusters(cores):
+    first, found = 0, set()
+    for size in cores.sizes:
+        found |= set(range(first, first + size // 2))
+        first += size
+    return found
+
+
+def rest_for_memory(t, cores):
+    used = {c for c, _ in t.steps} & half_of_clusters(cores)
+    memories = len(set(cores.memory))
+    rate = sum(cores.speed) / 100 / (25.6 * memories)  # tokens that take as long as the weights
+    if not t.moe or t.batch == 1:
+        assert not used if t.batch < rate else (used or len(cores.all) > len(t.steps)
+                                                or not half_of_clusters(cores))  # fmt: skip
+
+
+def prompt_or_token(t, cores):
+    mixed_order(t, cores) if t.batch == 1 else largest_first(t, cores)
+
+
+def nothing_more(t, cores):
+    pass
+
+
+CHECKS = {
+    "attention_cluster": runs_only({Q, K, V, O, OUTPUT}, one_cluster),
+    "balanced": nothing_more,  # see test_takes
+    "busy_only_on_fast": busy_stays_on_fast,
+    "busy_to_fast": fast_start_busy,
+    "cluster_per_expert": expert_stays("cluster"),
+    "down_only_core": runs_only({DOWN}, one_core),
+    "early_layers_apart": mixed_order,  # without cuts, both classes are the same
+    "few_cores_when_memory_limits": rest_for_memory,
+    "fixed_by_expert": expert_stays(None),
+    "fixed_by_work": planned(True),
+    "fixed_equally": planned(False),
+    "guided": mixed_order,  # without cuts, the same as one_list
+    "helper_core": runs_only(set(), first_of_clusters),
+    "largest_first": largest_first,
+    "near_then_busy": nothing_more,  # see test_takes
+    "one_list": mixed_order,
+    "prompt_and_token": prompt_or_token,
+    "shared_cut_finer": mixed_order,
+    "two_ends": two_ends,
+    "work_stealing": nothing_more,
+}
+
+
+def make_plan(path, system, model="olmoe", given=None):
+    experts, chosen, _, _, layers = MODELS[model]
+    return tool.Plan(tool.read_policy(path), tool.System(system_file(SYSTEMS[system])),
+                     tool.Model(layers, experts, chosen), given)  # fmt: skip
+
+
+def test_runtime(compiler, include, sources):
+    assert {p.stem for p in POLICIES} == set(CHECKS)
+    cases, tables, text = [], [], []
+    for path in POLICIES:
+        for system in SYSTEMS:
+            # Only this policy depends on the model.
+            for model in MODELS if path.stem.startswith("few_cores") else ["olmoe"]:
+                tables.append(make_plan(path, system, model).write_c(f"policy{len(tables)}"))
+                for m in [model] if path.stem.startswith("few_cores") else MODELS:
+                    for tokens, layer in ((1, 0), (64, 7)):
+                        for run in make_runs(m, tokens, layer):
+                            groups = " ".join(" ".join(map(str, g)) for g in run[2])
+                            text.append(f"{len(tables) - 1} {run[0]} {run[1]} {groups} -1")
+                            cases.append((path.stem, system, m, run))
+    with tempfile.TemporaryDirectory() as folder:
+        names = ", ".join(f"&policy{i}" for i in range(len(tables)))
+        (Path(folder) / "policies.h").write_text(
+            "\n".join(tables) + f"\nstatic const moev_schedule *const policies[] = {{{names}}};\n"
+        )
+        program = f"{folder}/run"
+        subprocess.run([compiler, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", f"-I{folder}",
+                        f"-I{include}", f"{ROOT}/tests/policy_run.c", *sources, "-o", program],
+                       check=True)  # fmt: skip
+        out = subprocess.run([program], input="\n".join(text), capture_output=True, text=True,
+                             check=True).stdout.splitlines()  # fmt: skip
+    assert len(out) == 2 * len(cases)
+    systems = {name: Cores(clusters) for name, clusters in SYSTEMS.items()}
+    for (name, system, model, run), status, steps in zip(cases, out[::2], out[1::2]):
+        where = f"{name} on {system}, {model}, {run[1]} tokens"
+        assert status == "0", f"{where}: status {status}"
+        trace = Trace(steps, run)
+        assert sorted(t for _, t in trace.steps) == list(range(len(trace.tasks))), where
+        try:
+            CHECKS[name](trace, systems[system])
+        except AssertionError:
+            raise AssertionError(f"{where}: the cores did something else") from None
+    print(f"{len(tables)} tables, {len(cases)} runs")
+
+
+def test_takes():
+    """The order in which cores look for work, and the schedules of ADR 0013."""
+    everyone = [(0, 0, False, False)] * 4
+    cases = {  # order, divide, what each core of 2n2w takes, whether speeds count
+        "one_list": ("mixed", "work", everyone, True),
+        "largest_first": ("largest_first", "work", everyone, True),
+        "fixed_by_expert": ("mixed", "experts", [(0, h, False, False) for h in range(4)], True),
+        "fixed_equally": ("mixed", "equal", [(0, h, False, False) for h in range(4)], False),
+        "fixed_by_work": ("mixed", "work", [(0, h, False, False) for h in range(4)], True),
+        "work_stealing": ("mixed", "work", [(0, h, True, False) for h in range(4)], True),
+        "two_ends": ("largest_first", "work", [(0, 0, False, h < 2) for h in range(4)], True),
+    }
+    system = tool.System(tool.read_yaml(ROOT / "systems/2n2w.yaml"))
+    for name, (order, divide, takes, speeds) in cases.items():
+        plan = tool.Plan(tool.read_policy(ROOT / f"policies/{name}.yaml"), system)
+        assert plan.rules["all"]["order"] == order and plan.rules["all"]["divide"] == divide, name
+        assert plan.takes == [(t,) for t in takes], f"{name}: {plan.takes}"
+        assert (".speed = 1128" in plan.write_c()) == speeds, name
+    # Lists 0: busy, 1: rest. Cores 0 to 7 are slow and have memory 0, the others memory 1.
+    plan = make_plan(ROOT / "policies/near_then_busy.yaml", "mixed memories")
+    assert [t[:3] for t in plan.takes[0]] == [(1, 0, 0), (0, 0, 0), (1, 0, 1), (0, 0, 1)]
+    assert [t[:3] for t in plan.takes[8]] == [(0, 1, 0), (1, 1, 0), (0, 1, 1), (1, 1, 1)]
+    plan = make_plan(ROOT / "policies/balanced.yaml", "two memories")
+    assert [t[0] for t in plan.takes] == [(0, c // 16, True, False) for c in range(32)]
+
+
+START = "schema: 1\nname: test\n"
+BAD = {  # a file, and a part of the message
+    "schema: 2\nname: test\n": "schema",
+    "schema: 1\nname: 2fast\n": "name",
+    START + "takes: {}\n": "Did you mean 'take'",
+    START + "take: { order: biggest }\n": "biggest",
+    START + "take: { lists: socket }\n": "socket",
+    START + "take: { lists: 4 }\n": "4",
+    START + "take: { block: 32kB }\n": "block",
+    START + "take: { from_back: slow }\n": "slow",
+    START + "cut: { until: work <= 1/2 }\n": "until",
+    START + "cut: { parts: 1/2 }\n": "parts",
+    START + "groups: { a: { cores: [0, 1] } }\n": "cores",
+    START + "groups: { a: { pick: 4, of: cluster } }\n": "number of cores",
+    START + "groups: { a: { pick: 3/2 } }\n": "at most 1",
+    START + "groups: { a: { pick: p0.c1 } }\n": "p0.c1",
+    START + "groups: { a: { speed: 1000 } }\n": "speed",
+    START + "classes: { a: { when: load >= 2 } }\n": "last class",
+    START + "classes: { a: {}, b: {} }\n": "nothing is left",
+    START + "classes: { a: { when: load >= 2 or layer < 3 }, b: {} }\n": "can't read",
+    START + "classes: { a: { when: core == 3 }, b: {} }\n": "core",
+    START + "classes: { a: { when: part > expert }, b: {} }\n": "== and !=",
+    START + "classes: { a: { when: load >= 0.001 }, b: {} }\n": "too fine",
+    START + "classes: { a: { when: layer == 16 }, b: {} }\n": "16 layers",
+    START + "classes: { a: { when: expert >= 64 }, b: {} }\n": "64 experts",
+    START + "prefer: [{ work: busy, cores: fast }]\n": "busy",
+    START + "prefer: near_weights\n": "list",
+    START + "filter: [{ cores: a, only: [down] }]\n": "a",
+    START + "groups: { a: { pick: 1/1 } }\nfilter: [{ cores: a, only: [shares, scores, down] }]\n":
+        "no core may run gate",
+    START + "groups: { a: { pick: 1/1 } }\nfilter: [{ cores: a, only: [experts] }]\n":
+        "no core may run scores",
+    START + "groups: { a: { pick: 1/1 } }\n"
+    "filter: [{ cores: a, only: [down], when: batch_tokens == 1 }]\n": "no core may run gate",
+    START + "parameters: { cut: 1 }\n": "parameter",
+    "schema: 1\nuse: balanced\nwith: { size: 1/2 }\n": "size",
+    "schema: 1\nuse: no_such_policy\n": "no_such_policy",
+}  # fmt: skip
+
+
+def try_policy(folder, text, *options):
+    path = Path(folder) / "test.yaml"
+    path.write_text(text)
+    (Path(folder) / "balanced.yaml").write_text((ROOT / "policies/balanced.yaml").read_text())
+    header = b"MOEVOLMO" + np.array([1, 64, 2048, 1024, 16, 16, 64, 8, 9, 9, 0, 0, 0, 0, 0, 0],
+                                    dtype="<u4").tobytes()  # fmt: skip
+    (Path(folder) / "model").write_bytes(header)
+    return subprocess.run(
+        [sys.executable, ROOT / "tools/policy.py", path, "--system", ROOT / "systems/2n2w.yaml",
+         "--model", Path(folder) / "model", *options],
+        capture_output=True, text=True,
+    )  # fmt: skip
+
+
+def test_refusals():
+    with tempfile.TemporaryDirectory() as folder:
+        for text, wanted in BAD.items():
+            result = try_policy(folder, text, "-o", f"{folder}/out.c")
+            assert result.returncode == 1 and wanted in result.stderr, f"{text}{result}"
+            assert "Traceback" not in result.stderr and not Path(f"{folder}/out.c").exists(), text
+        text = START + "groups: { a: { pick: 1 }, b: { speed: '> 1' } }\n"
+        for option in ("a=p0.c2", "a=p9", "a", "b=p0.c0", "c=p0.c0"):
+            result = try_policy(folder, text, "--group", option)
+            assert result.returncode == 1 and "--group" in result.stderr, f"{option}: {result}"
+
+
+def test_report():
+    policy = """
+groups:
+  fast: { speed: ">= 1.5" }
+  helper: { pick: 1, of: cluster, at_most: 1/4 }
+  one: { pick: 1, of: system }
+classes:
+  busy: { when: part == expert and load >= busy }
+  rest: {}
+parameters: { busy: 2 }
+filter: [{ cores: helper, only: [scores] }, { cores: one, only: [down] }]
+prefer: [{ work: busy, cores: fast }]
+cut: none
+"""
+    wanted = """test on 4 cores
+  group fast: p1.c0, p1.c1
+  group helper: none
+  group one: p0.c1
+  p0.c0: rest, then busy
+  p0.c1: only down
+  p1.c0, p1.c1: busy, then rest
+  note: group one was named in the command: p0.c1
+  note: group helper has no cores here, so its rules have no effect
+"""
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "base.yaml").write_text(START + policy)
+        other = "schema: 1\nname: other\nuse: base\nwith: { busy: 3 }\n"
+        result = try_policy(folder, other, "-o", f"{folder}/out.c")
+        code = Path(f"{folder}/out.c").read_text()
+        assert "MOEV_AT_LEAST, 300" in code and "const moev_schedule other =" in code, result
+        result = try_policy(folder, START + policy, "--group", "one=p0.c1")
+        assert result.stdout == wanted, result.stdout + result.stderr
+
+
+def main():
+    assert all(yaml.safe_load(p.read_text())["name"] == p.stem for p in POLICIES)
+    test_takes()
+    test_refusals()
+    test_report()
+    test_runtime(sys.argv[1], sys.argv[2], sys.argv[3:])
+
+
+if __name__ == "__main__":
+    main()

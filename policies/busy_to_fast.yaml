@@ -1,0 +1,6 @@
+schema: 1
+name: busy_to_fast
+
+groups: { fast: { speed: ">= 1.5" } }
+classes: { busy: { when: part == expert and load >= 2 }, rest: {} }
+prefer: [{ work: busy, cores: fast }]
