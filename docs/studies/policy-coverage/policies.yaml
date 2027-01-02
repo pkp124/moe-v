@@ -1,0 +1,103 @@
+# Varied schedule policies in the five parts: cut, classes, filter, prefer, take.
+# A part that is missing has its default. `intent` names the check in coverage.py.
+
+one_list:            # today's schedule
+  intent: everything_runs
+  cut: none
+
+balanced:            # the proposed default
+  intent: starts_near_weights
+  cut: { until: share_left <= 1/2 }
+  prefer: [near_weights]
+  take: { lists: memory }
+
+largest_first:
+  intent: sizes_go_down
+  cut: none
+  take: { order: largest_first }
+
+guided:              # large tasks first, small ones at the end
+  intent: cuts_get_finer
+  cut: { until: share_left <= 1/2 }
+
+two_ends:            # slow cores take the smallest tasks
+  intent: slow_cores_start_small
+  groups: { slow: { speed: < 1.5 } }
+  cut: none
+  take: { order: largest_first, from_back: slow }
+
+fixed_by_work:       # divided in advance, by speed
+  intent: nobody_helps
+  cut: none
+  take: { lists: core, divide: work, help: none }
+
+fixed_by_expert:
+  intent: an_expert_stays_on_one_core
+  cut: none
+  take: { lists: core, divide: experts, help: none }
+
+work_stealing:
+  intent: everything_runs
+  cut: none
+  take: { lists: core, help: nearest_first }
+
+cluster_per_expert:  # cores that share a cache work on one expert together
+  intent: an_expert_stays_in_one_cluster
+  take: { lists: cluster, divide: experts, help: none }
+
+busy_to_fast:
+  intent: fast_cores_start_busy
+  groups: { fast: { speed: ">= 1.5" } }
+  classes: { busy: { when: part == expert and load >= 2 }, rest: {} }
+  prefer: [{ work: busy, cores: fast }]
+
+busy_only_on_fast:   # a must instead of a wish
+  intent: busy_stays_on_fast
+  groups: { fast: { speed: ">= 1.5" } }
+  classes: { busy: { when: part == expert and load >= 2 }, rest: {} }
+  filter: [{ work: busy, only_on: fast }]
+
+near_then_busy:      # two wishes, the first one counts more
+  intent: near_then_busy
+  groups: { fast: { speed: ">= 1.5" } }
+  classes: { busy: { when: part == expert and load >= 2 }, rest: {} }
+  prefer: [near_weights, { work: busy, cores: fast }]
+  take: { lists: memory }
+
+helper_core:         # one core of each cluster does no matrices
+  intent: helpers_run_no_matrix
+  groups: { helper: { pick: 1, of: cluster, at_most: 1/4 } }
+  filter: [{ cores: helper, only: [scores, shares] }]
+
+down_only_core:      # one core runs one kind of matrix
+  intent: picked_core_runs_only_down
+  groups: { one: { pick: 1, of: system, at_most: 1/2 } }
+  filter: [{ cores: one, only: [down] }]
+
+attention_cluster:   # one whole cluster for everything that is not an expert
+  intent: cluster_runs_no_expert
+  groups: { a: { pick: 1 cluster, of: system, at_most: 1/2 } }
+  filter: [{ cores: a, only: [attention, mixer, scores, shares, output] }]
+
+prompt_and_token:    # one rule for prompts, and another for a single token
+  intent: phases_differ
+  classes:
+    token: { when: batch_tokens == 1, cut: { parts: 4 } }
+    prompt: { cut: none, take: { order: largest_first } }
+
+shared_cut_finer:    # work that every token needs is cut, experts stay whole
+  intent: shared_is_cut
+  classes:
+    common: { when: part != expert, cut: { parts: 4 } }
+    experts: { cut: none }
+
+few_cores_when_memory_limits:
+  intent: resting_cores_rest
+  groups: { resting: { pick: 1/2, of: cluster } }
+  filter: [{ cores: resting, only: [], when: limited_by == memory }]
+
+early_layers_apart:  # a rule for some layers of the model
+  intent: early_layers_are_cut
+  classes:
+    early: { when: layer < 3, cut: { parts: 2 } }
+    late: { cut: none }
