@@ -74,6 +74,7 @@ moev_status moev_products_init(moev_products *p, void *workspace)
             tasks[count++] = (moev_task){
                 .expert = p->first_expert + i,
                 .stage = MOEV_GATE_UP,
+                .kind = (enum moev_kind)(p->first_kind + i),
                 .tokens = p->rows,
                 .weight_bytes = bytes,
                 .cut_bytes = 2 * MOEV_PANEL_COLS, /* kernels take inputs in pairs */
@@ -86,6 +87,8 @@ moev_status moev_products_init(moev_products *p, void *workspace)
         .tasks = tasks,
         .num_tasks = count,
         .num_experts = p->first_expert + p->count,
+        .batch_tokens = p->rows,
+        .layer = p->layer_number,
         .workers = p->workers,
         .num_workers = p->num_workers,
         .run_block = run_block,

@@ -22,12 +22,12 @@ _Static_assert(sizeof(struct moev_trace_packet) == 64, "tools/read_trace.py expe
 enum { EVENT_WORDS = 3 };
 
 /* Each hart writes only its own element. */
-moev_trace_hart moev_trace_harts[MOEV_MAX_WORKERS];
+moev_trace_hart moev_trace_harts[MOEV_TRACE_MAX_HARTS];
 
 void moev_trace_start(const moev_trace_clock *clock, uint32_t hart, uint32_t num_harts,
                       uint32_t vlen)
 {
-    if (num_harts > MOEV_MAX_WORKERS || hart >= num_harts) {
+    if (num_harts > MOEV_TRACE_MAX_HARTS || hart >= num_harts) {
         return;
     }
     size_t buffer = (uintptr_t) moev_trace_end - (uintptr_t) moev_trace_begin;

@@ -19,18 +19,33 @@
 extern "C" {
 #endif
 
-#define MOEV_MAX_WORKERS 64
 #define MOEV_MAX_BLOCKS_AHEAD 7
 #define MOEV_WORKSPACE_ALIGN 64
 
 /* Down tasks wait for all gate and up tasks of the same expert. */
 enum moev_stage { MOEV_GATE_UP, MOEV_DOWN };
 
+/* What kind of work something is, for schedules that treat kinds differently. */
+enum moev_kind {
+    MOEV_KIND_GATE, /* the matrices of the experts */
+    MOEV_KIND_UP,
+    MOEV_KIND_DOWN,
+    MOEV_KIND_Q, /* the matrices of attention */
+    MOEV_KIND_K,
+    MOEV_KIND_V,
+    MOEV_KIND_O,
+    MOEV_KIND_OUTPUT, /* the output matrix of the model */
+    MOEV_KIND_HEADS,  /* scores of attention. Not tasks: harts take them from a counter */
+    MOEV_KIND_SHARES, /* work that harts divide equally, such as routing and normalizing */
+    MOEV_NUM_KINDS
+};
+
 /* One weight panel, applied to all tokens of its expert. If the weights are
  * larger than a block, the hart that takes the task cuts them into several. */
 typedef struct {
     uint32_t expert;
     enum moev_stage stage;
+    enum moev_kind kind;
     uint32_t tokens;
     size_t weight_bytes;
     size_t cut_bytes; /* a cut can be made after every multiple of this. 0: nowhere */
@@ -75,6 +90,99 @@ enum moev_order {
 
 typedef struct moev_run moev_run;
 
+/* Rules that sort the tasks into lists after routing, and say which harts take
+ * tasks from which list (ADR 0022). All of it is constant. */
+
+/* Something about a task that a rule can use. */
+enum moev_fact {
+    MOEV_FACT_TOKENS,       /* of the task */
+    MOEV_FACT_LOAD,         /* in hundredths: 100 for the average of the experts in use */
+    MOEV_FACT_BATCH_TOKENS, /* of the run. 1 for the output matrix */
+    MOEV_FACT_EXPERT,       /* never holds for a matrix that belongs to no expert */
+    MOEV_FACT_LAYER,        /* for the output matrix, the number of layers */
+    MOEV_FACT_KIND,         /* an enum moev_kind */
+    MOEV_NUM_FACTS
+};
+
+enum moev_compare {
+    MOEV_LESS,
+    MOEV_AT_MOST,
+    MOEV_EQUAL,
+    MOEV_AT_LEAST,
+    MOEV_MORE,
+    MOEV_NUM_COMPARES
+};
+
+typedef struct {
+    enum moev_fact fact;
+    enum moev_compare compare;
+    uint32_t value;
+} moev_condition;
+
+/* How a list is divided in advance, if harts take from different parts of it. */
+enum moev_divide {
+    MOEV_DIVIDE_WORK, /* each task to the part that would finish it first */
+    /* The experts in use are dealt out in turn. This counts all experts of the layer, so
+     * a list with only some of them can be divided unevenly. */
+    MOEV_DIVIDE_EXPERTS,
+    MOEV_NUM_DIVIDES
+};
+
+/* A task goes to the first list for which all conditions hold. */
+typedef struct {
+    const moev_condition *when;
+    uint32_t num_conditions; /* 0 for the last list, and only for that one */
+    enum moev_order order;
+    enum moev_divide divide;
+} moev_list;
+
+/* A hart takes from one part of a list. Harts with the same part number share that
+ * part, so a list can be divided between harts, clusters, processors or memories. If
+ * all numbers are 0, the list has one part for all.
+ *
+ * A hart can take from a list more than once. For example, its own parts of two lists
+ * first, and then those of others. */
+typedef struct {
+    uint32_t list;  /* index */
+    uint32_t part;  /* below num_harts, and the same each time it takes from this list */
+    bool help;      /* then takes from the other parts of the list, from the next number up */
+    bool from_back; /* takes the last tasks first */
+} moev_take;
+
+/* A limit on what a hart may run, even if it has nothing else to do. Tasks of a list
+ * that fewer harts may run are handed out first, and the order of the list holds among
+ * tasks that the same harts may run.
+ *
+ * Hart 0 does some work on its own, whatever its limit: it makes the lists of tasks,
+ * and quantizes the input of the output matrix and finds the best score. */
+typedef struct {
+    uint32_t kinds;        /* bit k: kind k. 0: all kinds */
+    uint32_t first_expert; /* matrices that belong to no expert are not limited by these */
+    uint32_t num_experts;  /* 0: all experts */
+} moev_only;
+
+#define MOEV_MAX_ONLY 63
+
+/* What one hart does. The block settings are as in moev_schedule. */
+typedef struct {
+    const moev_take *takes; /* gate and up tasks of all these lists, then the down tasks */
+    uint32_t num_takes;
+    uint32_t only;  /* 0: no limit. n: only[n - 1] of the rules */
+    uint32_t speed; /* compared with other harts, to divide work. At most 65535. 0: 1 */
+    size_t block_bytes;
+    uint32_t blocks_ahead;
+    size_t start_apart;
+} moev_hart_rules;
+
+typedef struct {
+    const moev_list *lists;
+    uint32_t num_lists;
+    const moev_only *only;
+    uint32_t num_only; /* at most MOEV_MAX_ONLY */
+    const moev_hart_rules *harts;
+    uint32_t num_harts; /* exactly the workers of the run */
+} moev_rules;
+
 /* Hands out the next task for `hart`, or NULL when there are none left.
  *
  * Harts call it at the same time. It must hand out every task in run->tasks
@@ -94,10 +202,14 @@ typedef struct {
      * 0: every hart starts at the beginning. */
     size_t start_apart;
 
-    enum moev_order order;
-    const uint64_t *expert_harts; /* for each expert, bit h: hart h may run it. NULL: any hart */
-    moev_next_task_fn next_task;  /* NULL: moev_next_shared */
+    enum moev_order order;       /* of run->list */
+    moev_next_task_fn next_task; /* NULL: moev_next_by_rules with rules, or else moev_next_shared */
     void *state; /* passed to next_task, which must reset it itself before each run */
+
+    /* NULL: one list that every hart takes from. Otherwise the rules also have the
+     * block settings of each hart, and block_bytes, blocks_ahead and start_apart
+     * above are not used. */
+    const moev_rules *rules;
 } moev_schedule;
 
 /* Mixed order (ADR 0013) and starts a little over 10 kB apart (ADR 0019), for harts whose fast
@@ -106,8 +218,28 @@ typedef struct {
 extern const moev_schedule moev_default_schedule;
 
 /* The built-in next_task: one shared list. Each hart takes the first task that
- * is left and that it may run. */
+ * is left. It knows nothing about rules. */
 const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t hart);
+
+/* The next task that the rules of the schedule have for a hart. Only for schedules with
+ * rules. */
+const moev_task *moev_next_by_rules(const moev_run *run, void *state, uint32_t hart);
+
+/* Whether the schedule is complete, for so many workers. moev_run_init() checks
+ * this too. The functions below need a schedule that passed. */
+moev_status moev_schedule_check(const moev_schedule *schedule, uint32_t num_workers);
+
+/* Whether a hart may do this kind of work, for some expert at least. */
+bool moev_may_do(const moev_schedule *schedule, uint32_t hart, enum moev_kind kind);
+
+/* The part of `count` equal pieces of work that a hart does, from `begin` up to
+ * `end`. Harts that may not do MOEV_KIND_SHARES get nothing. */
+typedef struct {
+    size_t begin;
+    size_t end;
+} moev_share;
+moev_share moev_share_of(const moev_schedule *schedule, uint32_t num_workers, uint32_t hart,
+                         size_t count);
 
 /* One layer being run. The caller fills in everything above `list`, and keeps
  * what it points to unchanged until the run is finished. */
@@ -116,6 +248,8 @@ struct moev_run {
     const moev_task *tasks;
     uint32_t num_tasks;
     uint32_t num_experts;
+    uint32_t batch_tokens;      /* only for the rules of a schedule */
+    uint32_t layer;             /* the same */
     const moev_worker *workers; /* indexed by hart */
     uint32_t num_workers;
 
@@ -124,11 +258,13 @@ struct moev_run {
     void (*run_block)(const moev_block *block, uint32_t hart, void *context);
     void *context;
 
-    const moev_task *const *list; /* the tasks in the order of the schedule */
+    /* The tasks in the order of the schedule. NULL if its rules hand them out. */
+    const moev_task *const *list;
     struct moev_run_state *state;
 };
 
-/* Memory that moev_run_init() needs, aligned to MOEV_WORKSPACE_ALIGN. */
+/* Memory that moev_run_init() needs, aligned to MOEV_WORKSPACE_ALIGN. Enough for any
+ * schedule, and most of it is only used with rules. */
 size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32_t num_workers);
 
 /* Checks the schedule and puts the tasks in order. If it does not return

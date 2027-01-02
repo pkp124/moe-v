@@ -92,13 +92,13 @@
 <p>Others have met the same problem. <a href="https://madsys.cs.tsinghua.edu.cn/publication/ktransformers-unleashing-the-full-potential-of-cpu/gpu-hybrid-inference-for-moe-models/SOSP25-chen.pdf">KTransformers</a> keeps experts in the large memory of a PC's processor and runs attention on its GPU. Its processor threads also take small expert tasks from a shared queue.</p>
 
 <h2>Write your own</h2>
-<p>All scheduling choices sit in one C struct. An empty one is valid, and gives the shared list in mixed order.</p>
+<p>All scheduling choices sit in one C struct. An empty one is valid, and gives the shared list in mixed order. Rules give more control: they sort the tasks into lists, and say which cores take from which list.</p>
 <pre tabindex="0"><code>moev_schedule largest_first = {
     .order = MOEV_ORDER_LARGEST_FIRST,
 };
 
-moev_schedule only_some_cores = {
-    .expert_harts = allowed, /* for each expert, one bit per core */
+moev_schedule with_rules = {
+    .rules = &amp;my_rules, /* lists, and what each core takes */
 };
 
 moev_schedule my_own = {

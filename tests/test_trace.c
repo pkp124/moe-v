@@ -34,13 +34,13 @@ static void test_without_buffer(void)
 static void test_refused(void)
 {
     moev_trace_start(&clock, HARTS, HARTS, 0);
-    moev_trace_start(&clock, 0, MOEV_MAX_WORKERS + 1, 0);
+    moev_trace_start(&clock, 0, MOEV_TRACE_MAX_HARTS + 1, 0);
     moev_trace_start(&clock, 0, 16, 0); /* parts of 0 bytes */
     for (uint32_t h = 0; h <= HARTS; h++) {
         CHECK(!moev_trace_is_on(h), "hart %u", h);
     }
-    MOEV_TRACE_BEGIN(MOEV_MAX_WORKERS, USER, 1); /* outside all arrays */
-    MOEV_TRACE_END(MOEV_MAX_WORKERS, USER);
+    MOEV_TRACE_BEGIN(MOEV_TRACE_MAX_HARTS, USER, 1); /* outside all arrays */
+    MOEV_TRACE_END(MOEV_TRACE_MAX_HARTS, USER);
 }
 
 /* Fills the part of the middle hart. The others must not change. */

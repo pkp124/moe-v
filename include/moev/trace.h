@@ -45,6 +45,9 @@ extern "C" {
     SPAN(BARRIER, 1, harts)                     /* waits for all harts */                          \
     SPAN(USER, 1, number)                       /* for programs, to time what they like */
 
+/* With more harts than this, moev_trace_start() records none of them. */
+#define MOEV_TRACE_MAX_HARTS 512
+
 #define MOEV_TRACE_NUMBER(name, count, ...) MOEV_TRACE_##name,
 #define MOEV_TRACE_COUNT(name, count, ...) MOEV_TRACE_VALUES_##name = (count),
 enum { MOEV_TRACE_SPANS(MOEV_TRACE_NUMBER) };
@@ -95,12 +98,12 @@ typedef struct {
     struct moev_trace_packet *packet; /* NULL: not recorded */
     uint64_t (*now)(void);
 } moev_trace_hart;
-extern moev_trace_hart moev_trace_harts[MOEV_MAX_WORKERS];
+extern moev_trace_hart moev_trace_harts[MOEV_TRACE_MAX_HARTS];
 void moev_trace_event(uint32_t hart, uint32_t event, const uint64_t *values, uint32_t count);
 
 static inline bool moev_trace_is_on(uint32_t hart)
 {
-    return hart < MOEV_MAX_WORKERS && moev_trace_harts[hart].packet != NULL;
+    return hart < MOEV_TRACE_MAX_HARTS && moev_trace_harts[hart].packet != NULL;
 }
 
 #ifdef __cplusplus

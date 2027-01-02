@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L /* posix_memalign, pthread_barrier_t */
 #include "moe_fixture.h"
 #include "plain_moe.h"
+#include "rules_fixture.h"
 #include "test_support.h"
 
 #include <math.h>
@@ -97,10 +98,12 @@ static void test_same_bits(const fixture_case *c)
     for (uint32_t harts = 1; harts <= MAX_HARTS; harts++) {
         uint64_t last_hart[FIXTURE_EXPERTS] = {~0ull, ~0ull, 1ull << (harts - 1), ~0ull, 1, ~0ull};
         uint32_t positions[MAX_HARTS];
+        rules_fixture f;
+        rules_masks(&f, last_hart, FIXTURE_EXPERTS, false, harts);
         const moev_schedule schedules[] = {
             moev_default_schedule,
             {.order = MOEV_ORDER_LARGEST_FIRST},
-            {.blocks_ahead = 3, .order = MOEV_ORDER_AS_LISTED, .expert_harts = last_hart},
+            f.schedule,
             {.blocks_ahead = 1, .next_task = next_equal_split, .state = positions},
             {.block_bytes = 1536,
              .blocks_ahead = 2,
@@ -114,6 +117,15 @@ static void test_same_bits(const fixture_case *c)
             CHECK(status == MOEV_OK, "%s: status %d", c->name, (int) status);
             CHECK(memcmp(y, expected, values * sizeof y[0]) == 0,
                   "%s: schedule %zu on %u harts gives other bits", c->name, i / 4, harts);
+        }
+        /* 200 sets of rules, divided over the cases. */
+        for (uint32_t seed = (uint32_t) (c - fixture_cases); seed < 200; seed += FIXTURE_CASES) {
+            rules_random(&f, seed, harts);
+            memset(y, 0xff, sizeof y);
+            moev_status status = forward(layer, fixture_x, c->tokens, &f.schedule, harts, y);
+            CHECK(status == MOEV_OK, "%s: rules %u: status %d", c->name, seed, (int) status);
+            CHECK(memcmp(y, expected, values * sizeof y[0]) == 0,
+                  "%s: rules %u on %u harts give other bits", c->name, seed, harts);
         }
     }
 }
@@ -332,8 +344,9 @@ static void test_refusals(void)
     /* The runtime's own refusals and errors reach every hart. */
     moev_schedule skips = {.next_task = next_skips_last};
     check_refused(*layer, &skips, MOEV_ERR_TASKS, "a task was skipped");
-    moev_schedule schedule = {.expert_harts = nobody};
-    check_refused(*layer, &schedule, MOEV_ERR_NO_WORKER, "no hart may run anything");
+    rules_fixture f;
+    rules_masks(&f, nobody, FIXTURE_EXPERTS, false, 3);
+    check_refused(*layer, &f.schedule, MOEV_ERR_NO_WORKER, "no hart may run anything");
 }
 
 int main(int argc, char **argv)

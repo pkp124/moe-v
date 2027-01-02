@@ -6,6 +6,7 @@
 #include "moev/panels.h"
 #include "moev/schedule.h"
 #include "moev_platform.h"
+#include "rules_fixture.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -243,19 +244,22 @@ int hart_main(uint32_t hart)
     static uint64_t last_hart_only[EXPERTS] = {~0ull, 1ull << (MOEV_NUM_HARTS - 1), ~0ull, ~0ull};
     static uint32_t positions[MOEV_NUM_HARTS];
     static const moev_schedule nothing_ahead = {.order = MOEV_ORDER_LARGEST_FIRST};
-    static const moev_schedule with_harts = {.blocks_ahead = 1, .expert_harts = last_hart_only};
+    static rules_fixture with_harts; /* written by hart 0 */
     static const moev_schedule cut = {.blocks_ahead = 1, .block_bytes = 1024};
     static const moev_schedule equal_split = {
         .blocks_ahead = 1, .next_task = next_equal_split, .state = positions};
 
     int failed = 0;
+    if (hart == 0) {
+        rules_masks(&with_harts, last_hart_only, EXPERTS, false, MOEV_NUM_HARTS);
+    }
     if (hart == 0 && !prepare()) {
         print_text("the weights could not be packed\n");
         failed = 1; /* and carry on, because the other harts wait at the barrier */
     }
     failed |= check(hart, "default schedule", &moev_default_schedule);
     failed |= check(hart, "largest first, nothing ahead", &nothing_ahead);
-    failed |= check(hart, "expert 1 on the last hart", &with_harts);
+    failed |= check(hart, "expert 1 on the last hart", &with_harts.schedule);
     failed |= check(hart, "equal split", &equal_split);
     failed |= check(hart, "tasks cut into blocks, one ahead", &cut);
     return failed;
