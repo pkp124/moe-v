@@ -45,14 +45,14 @@ if(CMAKE_CROSSCOMPILING_EMULATOR)
   moev_add_shared_weights_test()
 endif()
 
-# The converter needs NumPy. Without it, only the tests in C run.
+# The converter needs NumPy, and the policy tool PyYAML. Without them, only the tests in C run.
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
-  execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy"
-                  RESULT_VARIABLE numpy_missing OUTPUT_QUIET ERROR_QUIET)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy, yaml"
+                  RESULT_VARIABLE packages_missing OUTPUT_QUIET ERROR_QUIET)
 endif()
-if(NOT Python3_FOUND OR numpy_missing)
-  message(STATUS "No NumPy: the tests with the converter are left out")
+if(NOT Python3_FOUND OR packages_missing)
+  message(STATUS "No NumPy or PyYAML: the tests with the converter and with policies are left out")
   return()
 endif()
 
@@ -74,6 +74,24 @@ target_sources(test_forward PRIVATE rules_fixture.c small_text.c plain_moe.c)
 target_include_directories(test_forward PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(test_forward PRIVATE MoeV::model moev_small_model Threads::Threads)
 moev_add_trace_buffer(test_forward 4194304)
+# Every policy, with four threads in place of the cores of 2n2w.
+include(MoevPolicy)
+file(GLOB policies CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/policies/*.yaml")
+set(declarations "")
+set(addresses "")
+foreach(policy IN LISTS policies)
+  moev_add_policy(test_forward "${policy}" SYSTEM "${PROJECT_SOURCE_DIR}/systems/2n2w.yaml"
+                  MODEL "${MOEV_SMALL_MODEL}")
+  get_filename_component(name "${policy}" NAME_WE)
+  string(APPEND declarations "extern const moev_schedule ${name};\n")
+  string(APPEND addresses "    &${name},\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/all_policies/all_policies.h" CONTENT
+"#include \"moev/schedule.h\"
+${declarations}static const moev_schedule *const all_policies[] = {
+${addresses}};
+")
+target_include_directories(test_forward PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/all_policies")
 
 moev_add_test_executable(next_tokens)
 target_link_libraries(next_tokens PRIVATE MoeV::model Threads::Threads)
@@ -148,6 +166,12 @@ endif()
 if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME convert COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_convert.py")
   add_test(NAME compare COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_compare.py")
+  add_test(NAME policy
+           COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_policy.py"
+                   "${CMAKE_C_COMPILER}" "${PROJECT_SOURCE_DIR}/include"
+                   "${PROJECT_SOURCE_DIR}/src/rules.c" "${PROJECT_SOURCE_DIR}/src/schedule.c"
+                   "${PROJECT_SOURCE_DIR}/src/trace.c")
+  set_tests_properties(policy PROPERTIES TIMEOUT 120)
   add_test(NAME read_trace
            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test_read_trace.py")
 endif()

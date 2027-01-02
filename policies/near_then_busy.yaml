@@ -1,0 +1,9 @@
+# Two wishes, the first one counts more.
+schema: 1
+name: near_then_busy
+parameters: { busy: 2 }
+
+groups: { fast: { speed: ">= 1.5" } }
+classes: { busy: { when: part == expert and load >= busy }, rest: {} }
+prefer: [near_weights, { work: busy, cores: fast }]
+take: { lists: memory }

@@ -110,6 +110,8 @@ enum moev_compare {
     MOEV_EQUAL,
     MOEV_AT_LEAST,
     MOEV_MORE,
+    MOEV_NOT_EQUAL,
+    MOEV_ONE_OF, /* of the numbers n for which bit n of the value is 1. Not for a load */
     MOEV_NUM_COMPARES
 };
 
@@ -159,15 +161,19 @@ typedef struct {
     uint32_t kinds;        /* bit k: kind k. 0: all kinds */
     uint32_t first_expert; /* matrices that belong to no expert are not limited by these */
     uint32_t num_experts;  /* 0: all experts */
+    /* If there are conditions, the limit is only for tasks for which all of them hold.
+     * It then doesn't cover work that is not a task: the heads and the shares. */
+    const moev_condition *when;
+    uint32_t num_conditions;
 } moev_only;
 
-#define MOEV_MAX_ONLY 63
+#define MOEV_MAX_ONLY 64
 
 /* What one hart does. The block settings are as in moev_schedule. */
 typedef struct {
     const moev_take *takes; /* gate and up tasks of all these lists, then the down tasks */
     uint32_t num_takes;
-    uint32_t only;  /* 0: no limit. n: only[n - 1] of the rules */
+    uint64_t only;  /* bit n: only[n] of the rules. All of them hold. 0: no limit */
     uint32_t speed; /* compared with other harts, to divide work. At most 65535. 0: 1 */
     size_t block_bytes;
     uint32_t blocks_ahead;

@@ -17,6 +17,8 @@ moev_add_firmware_test(schedule_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(layer_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(attention_check SYSTEMS 1n 1n1w)
 moev_add_firmware_test(forward_check SYSTEMS 1n 1n1w)
+moev_add_firmware_test(policy_check SYSTEMS 2n2w)
+moev_add_firmware_test(exact_core_check SYSTEMS 2n2w)
 moev_add_firmware_test(model_check SYSTEMS ${all_systems})
 moev_add_firmware_test(kernel_speed SYSTEMS 1n1w)
 target_include_directories(kernel_speed_1n1w PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -29,10 +31,10 @@ function(moev_share_test_sources target)
                                                "${PROJECT_SOURCE_DIR}/src")
   target_link_libraries(${target} PRIVATE MoeV::moe)
 endfunction()
-execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy" RESULT_VARIABLE numpy_missing
+execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy, yaml" RESULT_VARIABLE packages_missing
                 OUTPUT_QUIET ERROR_QUIET)
-if(numpy_missing)
-  message(FATAL_ERROR "The firmware contains a small model, and making it needs NumPy.")
+if(packages_missing)
+  message(FATAL_ERROR "The firmware contains a small model and policies, which need NumPy and PyYAML.")
 endif()
 include(MoevSmallModel)
 moev_add_small_model()
@@ -44,6 +46,31 @@ foreach(system IN ITEMS 1n 1n1w)
   moev_share_test_sources(forward_check_${system} small_text.c plain_moe.c)
   target_link_libraries(forward_check_${system} PRIVATE MoeV::model moev_small_model)
 endforeach()
+
+# Schedules from policy files. Core 1 of processor 1 is hart 3.
+include(MoevPolicy)
+set(policies "${PROJECT_SOURCE_DIR}/policies")
+foreach(check IN ITEMS policy_check exact_core_check)
+  moev_share_test_sources(${check}_2n2w small_text.c plain_moe.c)
+  target_link_libraries(${check}_2n2w PRIVATE MoeV::model moev_small_model)
+endforeach()
+foreach(policy IN ITEMS cluster_per_expert busy_to_fast two_ends work_stealing)
+  moev_add_policy(policy_check_2n2w "${policies}/${policy}.yaml"
+                  SYSTEM "${PROJECT_SOURCE_DIR}/systems/2n2w.yaml")
+endforeach()
+moev_add_policy(exact_core_check_2n2w "${policies}/down_only_core.yaml"
+                SYSTEM "${PROJECT_SOURCE_DIR}/systems/2n2w.yaml" GROUPS one=p1.c1)
+if(NOT MOEV_TRACE_BYTES)
+  moev_add_trace_buffer(exact_core_check_2n2w 1048576)
+endif()
+if(TEST exact_core_check.2n2w)
+  set_tests_properties(exact_core_check.2n2w PROPERTIES FIXTURES_SETUP exact_core_trace)
+  add_test(NAME exact_core.2n2w
+           COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/check_trace.py"
+                   "${CMAKE_CURRENT_BINARY_DIR}/exact_core_check_2n2w.m5out/moev_trace.bin" 4
+                   --only-down 3)
+  set_tests_properties(exact_core.2n2w PROPERTIES FIXTURES_REQUIRED exact_core_trace LABELS "gem5")
+endif()
 
 # One test always records, and checks the recording.
 if(NOT MOEV_TRACE_BYTES)

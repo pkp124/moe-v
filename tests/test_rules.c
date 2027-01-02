@@ -136,11 +136,13 @@ static bool condition_holds(const moev_condition *c, const moev_task *task)
         fact = (uint64_t) task->tokens * EXPERTS * 100;
         value *= total;
     }
-    return c->compare == MOEV_LESS       ? fact < value
-           : c->compare == MOEV_AT_MOST  ? fact <= value
-           : c->compare == MOEV_EQUAL    ? fact == value
-           : c->compare == MOEV_AT_LEAST ? fact >= value
-                                         : fact > value;
+    return c->compare == MOEV_LESS        ? fact < value
+           : c->compare == MOEV_AT_MOST   ? fact <= value
+           : c->compare == MOEV_EQUAL     ? fact == value
+           : c->compare == MOEV_AT_LEAST  ? fact >= value
+           : c->compare == MOEV_MORE      ? fact > value
+           : c->compare == MOEV_NOT_EQUAL ? fact != value
+                                          : fact < 32 && (value >> fact & 1);
 }
 
 static uint32_t list_of(const moev_rules *rules, const moev_task *task)
@@ -166,8 +168,12 @@ static void check_allowed(const moev_rules *rules, const moev_task *task, uint32
         takes = takes || h->takes[t].list == list_of(rules, task);
     }
     CHECK(takes, "seed %u: hart %u does not take from the list", seed, hart);
-    if (h->only) {
-        const moev_only *only = &rules->only[h->only - 1];
+    for (uint32_t i = 0; i < rules->num_only; i++) {
+        const moev_only *only = &rules->only[i];
+        if (!(h->only >> i & 1) ||
+            (only->num_conditions > 0 && !condition_holds(only->when, task))) {
+            continue;
+        }
         CHECK(only->kinds == 0 || (only->kinds >> task->kind & 1), "seed %u: kind %u on hart %u",
               seed, (unsigned) task->kind, hart);
         CHECK(only->num_experts == 0 || (task->expert >= only->first_expert &&
@@ -541,8 +547,14 @@ static void test_refusals(void)
     REFUSED((f.rules.num_lists = 2, f.lists[0].num_conditions = 1,
              f.conditions[0][0].compare = MOEV_NUM_COMPARES),
             MOEV_ERR_SCHEDULE);
+    REFUSED((f.rules.num_lists = 2, f.lists[0].num_conditions = 1,
+             f.conditions[0][0] = (moev_condition){MOEV_FACT_LOAD, MOEV_ONE_OF, 1}),
+            MOEV_ERR_SCHEDULE);
     REFUSED(f.takes[1][0].list = 1, MOEV_ERR_SCHEDULE);
-    REFUSED(f.harts[1].only = RULES_ONLY + 1, MOEV_ERR_SCHEDULE);
+    REFUSED(f.harts[1].only = 1u << RULES_ONLY, MOEV_ERR_SCHEDULE);
+    REFUSED((f.only[0].when = f.conditions[0], f.only[0].num_conditions = 1,
+             f.conditions[0][0].fact = MOEV_NUM_FACTS),
+            MOEV_ERR_SCHEDULE);
     REFUSED(f.rules.num_only = MOEV_MAX_ONLY + 1, MOEV_ERR_SCHEDULE);
     REFUSED(f.only[3].kinds = 1u << MOEV_NUM_KINDS, MOEV_ERR_SCHEDULE);
     REFUSED(f.takes[1][0].part = 2, MOEV_ERR_SCHEDULE);

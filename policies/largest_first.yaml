@@ -1,0 +1,5 @@
+schema: 1
+name: largest_first
+
+cut: none
+take: { order: largest_first }

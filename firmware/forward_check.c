@@ -1,4 +1,5 @@
-/* Runs the small random model on all harts. The scores must have the checksum in
+/* Runs the small random model on all harts, with the built-in schedule or those in
+ * MOEV_POLICIES. The scores must have the checksum in
  * small_text.c, which test_forward also checks. */
 #include "baremetal.h"
 #include "moev_platform.h"
@@ -7,11 +8,20 @@
 
 #include <stdbool.h>
 
+#ifdef MOEV_POLICIES
+MOEV_DECLARE_POLICIES
+static const moev_schedule *const schedules[] = {MOEV_POLICIES};
+#else
+static const moev_schedule *const schedules[] = {&moev_default_schedule};
+#endif
+enum { NUM_SCHEDULES = sizeof schedules / sizeof schedules[0] };
+
 static moev_model model;
 static moev_model_pass pass;
 static moev_attention_cache cache;
 static moev_worker workers[MOEV_NUM_HARTS];
 static small_result result;
+static bool wrong;
 static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t layers[16 << 10] MOEV_NOINIT;
 static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t keys_and_values[64 << 10] MOEV_NOINIT;
 static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t workspace[256 << 10] MOEV_NOINIT;
@@ -39,8 +49,6 @@ static bool prepare(void)
     pass = (moev_model_pass){
         .model = &model,
         .cache = &cache,
-        .moe_schedule = &moev_default_schedule,
-        .matrix_schedule = &moev_default_schedule,
         .workers = workers,
         .num_workers = MOEV_NUM_HARTS,
         .barrier = wait_for_all,
@@ -65,11 +73,24 @@ int hart_main(uint32_t hart)
     if (!ready) {
         return 1;
     }
-    moev_status status = small_text_run(&pass, SMALL_PROMPT, hart, &result);
-    if (hart != 0) {
-        return status != MOEV_OK;
+    for (uint32_t i = 0; i < NUM_SCHEDULES; i++) {
+        if (hart == 0) {
+            cache.length = 0;
+            pass.moe_schedule = schedules[i];
+            pass.matrix_schedule = schedules[i];
+            result = (small_result){0};
+        }
+        hart_barrier();
+        moev_status status = small_text_run(&pass, SMALL_PROMPT, hart, &result);
+        hart_barrier();
+        if (status != MOEV_OK) {
+            return 1;
+        }
+        if (hart == 0) {
+            bool same = plain_checksum(&result, sizeof result) == small_checksum;
+            print_text(same ? "same bits as other targets\n" : "OTHER BITS than other targets\n");
+            wrong |= !same;
+        }
     }
-    bool same = plain_checksum(&result, sizeof result) == small_checksum;
-    print_text(same ? "same bits as other targets\n" : "OTHER BITS than other targets\n");
-    return status != MOEV_OK || !same;
+    return hart == 0 && wrong;
 }

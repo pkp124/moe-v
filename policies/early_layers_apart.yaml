@@ -1,0 +1,7 @@
+# A rule for some layers of the model.
+schema: 1
+name: early_layers_apart
+
+classes:
+  early: { when: layer < 3, cut: { parts: 2 } }
+  late: { cut: none }

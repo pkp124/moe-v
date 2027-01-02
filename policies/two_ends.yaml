@@ -1,0 +1,7 @@
+# Slow cores take the smallest tasks.
+schema: 1
+name: two_ends
+
+groups: { slow: { speed: < 1.5 } }
+cut: none
+take: { order: largest_first, from_back: slow }

@@ -1,0 +1,7 @@
+# One rule for prompts, and another for a single token.
+schema: 1
+name: prompt_and_token
+
+classes:
+  token: { when: batch_tokens == 1, cut: { parts: 4 } }
+  prompt: { cut: none, take: { order: largest_first } }

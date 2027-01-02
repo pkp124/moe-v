@@ -1,0 +1,7 @@
+# Work that every token needs is cut, experts stay whole.
+schema: 1
+name: shared_cut_finer
+
+classes:
+  common: { when: part != expert, cut: { parts: 4 } }
+  experts: { cut: none }

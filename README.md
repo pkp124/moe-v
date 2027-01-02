@@ -141,8 +141,9 @@ order on one core.
 
 To schedule differently, fill in your own `moev_schedule`. It can set the order of tasks,
 the size of blocks and how many to fetch ahead. For more control, give it rules or a
-`next_task` function. Rules are constant tables. In this example, core 0 runs nothing but down tasks,
-and core 1 starts with the busy experts:
+`next_task` function. The easiest way to get rules is a [policy file](docs/policies.md), from which
+a tool makes them. They are constant tables. In this example, core 0 runs nothing but
+down tasks, and core 1 starts with the busy experts:
 
 ```c
 /* Experts with at least twice the average number of tokens, then all others. */
@@ -154,7 +155,7 @@ static const moev_list lists[] = {
 static const moev_take all[] = {{.list = 0}, {.list = 1}};
 static const moev_only down_only = {.kinds = 1u << MOEV_KIND_DOWN};
 static const moev_hart_rules cores[] = {
-    {.takes = all, .num_takes = 2, .only = 1}, /* entry 1 of `only` below */
+    {.takes = all, .num_takes = 2, .only = 1u << 0}, /* entry 0 of `only` below */
     {.takes = all, .num_takes = 2},
 };
 static const moev_rules rules = {

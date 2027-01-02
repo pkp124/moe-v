@@ -1,8 +1,9 @@
 """Checks that a recording agrees with the rules of the runtime.
 
-Usage: check_trace.py RECORDING HARTS
+Usage: check_trace.py RECORDING HARTS [--only-down HART]
        check_trace.py --run THREADS VLEN WEIGHTS <command that runs next_tokens>
 
+With --only-down, this hart must run down tasks, and nothing else that can be limited.
 With --run, runs a short text with and without recording first. The output must be the
 same. If Babeltrace is installed, it must read the same events as tools/read_trace.py.
 """
@@ -102,6 +103,18 @@ def check_rules(harts):
     print(f"{tasks} tasks in {len(runs)} lists and {barriers} barriers follow the rules")
 
 
+def check_only_down(hart):
+    spans = read_trace.nest(hart)
+    stages = [span.values["stage"] for span in spans if span.name == "task"]
+    check(stages and set(stages) == {1}, f"hart {hart.number} ran other tasks than down tasks")
+    for span in spans:
+        check(span.name != "head", f"hart {hart.number} worked on a head")
+        if span.name in ("route", "merge", "normalize", "quantize", "store", "add_normalize"):
+            amount = span.values.get("tokens", span.values.get("heads"))
+            check(amount == 0, f"hart {hart.number} did a share of {span.name}")
+    print(f"hart {hart.number} ran {len(stages)} down tasks and nothing else")
+
+
 def check_babeltrace(harts, folder):
     if not shutil.which("babeltrace2"):
         print("Babeltrace is not installed, so the CTF trace was not read")
@@ -173,7 +186,9 @@ def run_and_check(recording, threads, vlen, weights, *command):
 
 def main():
     if sys.argv[1] != "--run":
-        check_recording(Path(sys.argv[1]), int(sys.argv[2]))
+        harts = check_recording(Path(sys.argv[1]), int(sys.argv[2]))
+        if sys.argv[3:4] == ["--only-down"]:
+            check_only_down(harts[int(sys.argv[4])])
         return
     with tempfile.TemporaryDirectory() as folder:
         run_and_check(Path(folder) / "trace.bin", *sys.argv[2:])

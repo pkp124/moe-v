@@ -1,0 +1,6 @@
+# Divided in advance, by speed.
+schema: 1
+name: fixed_by_work
+
+cut: none
+take: { lists: core, divide: work, help: none }

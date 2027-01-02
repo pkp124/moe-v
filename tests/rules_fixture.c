@@ -61,8 +61,10 @@ static moev_condition random_condition(uint32_t *state)
         [MOEV_FACT_EXPERT] = 8, [MOEV_FACT_LAYER] = 3,  [MOEV_FACT_KIND] = MOEV_NUM_KINDS,
     };
     enum moev_fact fact = (enum moev_fact) draw(state, MOEV_NUM_FACTS);
+    /* The last compare, MOEV_ONE_OF, is not for a load. */
+    uint32_t compares = MOEV_NUM_COMPARES - (fact == MOEV_FACT_LOAD);
     return (moev_condition){.fact = fact,
-                            .compare = (enum moev_compare) draw(state, MOEV_NUM_COMPARES),
+                            .compare = (enum moev_compare) draw(state, compares),
                             .value = draw(state, most[fact])};
 }
 
@@ -83,7 +85,10 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
     for (uint32_t i = 0; i < RULES_ONLY; i++) {
         f->only[i] = (moev_only){.kinds = draw(&state, 1u << MOEV_NUM_KINDS),
                                  .first_expert = draw(&state, 4),
-                                 .num_experts = draw(&state, 4)};
+                                 .num_experts = draw(&state, 4),
+                                 .when = &f->only_when[i],
+                                 .num_conditions = draw(&state, 2)};
+        f->only_when[i] = random_condition(&state);
     }
     uint32_t does_all = draw(&state, harts);
     for (uint32_t h = 0; h < harts; h++) {
@@ -92,7 +97,7 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
         hart->block_bytes = block_bytes[draw(&state, 3)];
         hart->blocks_ahead = draw(&state, 4);
         hart->start_apart = draw(&state, 2) * 640;
-        hart->only = h == does_all ? 0 : draw(&state, RULES_ONLY + 1);
+        hart->only = h == does_all ? 0 : draw(&state, 1u << RULES_ONLY);
         uint32_t first = draw(&state, lists);
         for (uint32_t i = 0; i < lists; i++) {
             if (h == does_all || draw(&state, 2)) {

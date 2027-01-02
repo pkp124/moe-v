@@ -1,0 +1,6 @@
+# One whole cluster for everything that is not an expert.
+schema: 1
+name: attention_cluster
+
+groups: { a: { pick: 1 cluster, of: system, at_most: 1/2 } }
+filter: [{ cores: a, only: [attention, mixer, scores, shares, output] }]
