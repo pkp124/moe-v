@@ -91,7 +91,7 @@ A cluster is the cores that share the closest shared cache or scratchpad.
 | `kind` | `gate`, `up`, `gate_up`, `down`, `experts`, `attention` or `output`, with `==` or `!=` |
 | `load` | Tokens of an expert, compared with the average of the experts in use |
 | `tokens`, `batch_tokens` | Tokens of the task, and of the whole run. For the output matrix the run has 1 |
-| `layer`, `expert` | Numbers in the model. `layer` is that of experts and attention. Use `part == output` for the output matrix |
+| `layer`, `expert` | Numbers in the model. `layer` is that of experts and attention. The output matrix comes after the last layer, so its `layer` is the number of layers. Use `part == output` to find it |
 | `limited_by` | `memory` or `compute`: whether reading weights or computing takes longer. An estimate from measured core speeds and the peak bandwidth of the memory. Needs `--model` |
 
 **Kinds of work in `only`** are the kinds above, and two that are not tasks: `scores` (the heads of attention) and `shares` (routing, normalizing and adding results). A filter can have a `when` too. It then covers matrices, but not scores and shares.

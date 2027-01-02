@@ -129,7 +129,8 @@ moev_share moev_share_of(const moev_schedule *schedule, uint32_t num_workers, ui
 static bool are_valid(const moev_condition *when, uint32_t count)
 {
     for (uint32_t c = 0; c < count; c++) {
-        if (when[c].fact >= MOEV_NUM_FACTS || when[c].compare >= MOEV_NUM_COMPARES) {
+        if (when[c].fact >= MOEV_NUM_FACTS || when[c].compare >= MOEV_NUM_COMPARES ||
+            (when[c].fact == MOEV_FACT_LOAD && when[c].compare == MOEV_ONE_OF)) {
             return false;
         }
     }

@@ -111,7 +111,7 @@ enum moev_compare {
     MOEV_AT_LEAST,
     MOEV_MORE,
     MOEV_NOT_EQUAL,
-    MOEV_ONE_OF, /* of the numbers n for which bit n of the value is 1 */
+    MOEV_ONE_OF, /* of the numbers n for which bit n of the value is 1. Not for a load */
     MOEV_NUM_COMPARES
 };
 

@@ -5,6 +5,7 @@ model layers with the real runtime (policy_run.c), and checks that the cores did
 means. The checks know the systems from SYSTEMS below, and not from the tool.
 """
 
+import copy
 import random
 import re
 import subprocess
@@ -514,6 +515,9 @@ BAD = {  # a file, and a part of the message
     START + "classes: { a: { when: layer != 99 }, b: {} }\n": "16 layers",
     START + "classes: { a: { when: expert != 99 }, b: {} }\n": "64 experts",
     "schema: 1\nuse: no_such_policy\n": "no_such_policy",
+    START + "classes: { a: {}, b: { when: nonsense } }\n": "nothing is left",
+    START + "classes: { a: { when: load >= 0 and part != mixer }, b: { when: nonsense }, c: {} }\n":
+        "can't read",
 }  # fmt: skip
 
 
@@ -541,6 +545,8 @@ def test_refusals():
         for option, wanted in (("--model", "nothing"), ("-o", "no/out.c"), ("--report", "no/r")):
             result = try_policy(folder, text, option, f"{folder}/{wanted}")
             assert result.returncode == 1 and "Traceback" not in result.stderr, result
+        result = try_policy(folder, text, "--system", f"{folder}/model")
+        assert result.returncode == 1 and "model" in result.stderr and "Trace" not in result.stderr
         for option in ("a=p0.c2", "a=p9", "a", "b=p0.c0", "c=p0.c0"):
             result = try_policy(folder, text, "--group", option)
             assert result.returncode == 1 and "--group" in result.stderr, f"{option}: {result}"
@@ -554,7 +560,8 @@ ACCEPTED = {  # a file for 2n2w, and its notes
     FAST + "classes: { e: { when: part == expert }, rest: {} }\n"
     "filter: [{ work: e, only_on: fast }, { work: rest, only_on: slow },\n"
     "  { cores: fast, only: [experts, scores, shares] },\n"
-    "  { cores: slow, only: [attention, output, scores, shares] }]\n": [],
+    "  { cores: slow, only: [attention, output, scores, shares] }]\n":
+        ["filter, rule 3 makes no difference", "filter, rule 4 makes no difference"],
     "take: { divide: experts, help: none }\n":
         ["take.divide makes no difference", "take.help makes no difference"],
     "classes: { a: { when: load >= 2 }, b: { when: load >= 3 }, c: {} }\n": ["class b gets no work"],
@@ -567,6 +574,22 @@ ACCEPTED = {  # a file for 2n2w, and its notes
     "prefer: [{ work: a, cores: fast }, { work: c, cores: fast }]\n":
         ["prefer, rule 2 makes no difference"],
     "classes: { a: { when: load >= 2, take: { divide: equal, lists: core } }, c: {} }\n": [],
+    # Filters that take nothing away.
+    FAST + "filter: [{ cores: slow, only: [], when: load >= 2 and load < 1 }]\n":
+        ["still does its share", "filter, rule 1 makes no difference"],
+    FAST + "filter: [{ cores: slow, only: [experts], when: part == expert }]\n":
+        ["still does its share", "filter, rule 1 makes no difference"],
+    FAST + "filter: [{ cores: slow, only: [down, scores, shares] },\n"
+    "  { cores: slow, only: [experts, scores, shares] }]\n": ["filter, rule 2 makes no difference"],
+    FAST + "filter: [{ cores: slow, only: [down, scores] }]\n": [],
+    # A load depends on the number of tokens: with one or two, no expert has twice the average.
+    FAST + "classes: { a: { when: load >= 2 }, c: {} }\n"
+    "filter: [{ work: a, only_on: fast }, { cores: fast, only: [attention], when: batch_tokens <= 2 }]\n":
+        ["still does its share"],
+    "classes: { a: { when: load > 8 }, c: {} }\n": ["class a gets no work"],  # 8 of 64 experts
+    "classes: { a: { when: load == 8 }, c: {} }\n": [],
+    "classes: { a: { when: load >= 2 and batch_tokens < 3 }, c: {} }\n": ["class a gets no work"],
+    "classes: { a: { when: load >= 2 and batch_tokens == 3 }, c: {} }\n": [],
     "parameters:\nfilter:\nprefer:\ngroups:\ntake:\n": [],
 }  # fmt: skip
 
@@ -584,6 +607,17 @@ def test_notes():
     policy = {"schema": 1, "name": "near", "cut": "none", "prefer": ["near_weights"]}
     plan = tool.Plan(policy, tool.System(system_file(SYSTEMS["two memories"])))
     assert plan.notes == ["prefer, rule 1 makes no difference here"]
+    # With one memory, the wish has no effect, as the note says.
+    policy |= {
+        "groups": {"fast": {"speed": ">= 1.5"}}, "take": {"lists": "core"},
+        "classes": {"busy": {"when": "load >= 2"}, "rest": {}},
+        "prefer": [{"work": "busy", "cores": "fast"}],
+    }  # fmt: skip
+    plans = [
+        tool.Plan({**policy, "prefer": wishes}, tool.System(system_file([(2, N, 0), (2, W, 0)])))
+        for wishes in (policy["prefer"], ["near_weights", *policy["prefer"]])
+    ]
+    assert plans[0].takes == plans[1].takes and "one memory" in plans[1].notes[0]
 
 
 def test_systems():
@@ -616,7 +650,9 @@ def test_systems():
     policy = tool.read_policy(ROOT / "policies/one_list.yaml")
     plan = tool.Plan(policy, tool.System(raw))
     assert plan.takes[0] == () and plan.takes[4] and "no matrices" in plan.report()
-    for broken in ({"schema": 1}, {**raw, "memory": None}, {**raw, "cores": {"a": 3}}):
+    loop = copy.deepcopy(raw)
+    loop["memory"]["l3"]["next"] = "l3"
+    for broken in ({"schema": 1}, {**raw, "memory": None}, loop, {**raw, "cores": {"a": 3}}):
         try:
             tool.System(broken)
         except tool.PolicyError:
@@ -636,6 +672,18 @@ def test_shares():
                   "filter": [{"cores": "a", "only": [word]}]}  # fmt: skip
         plan = tool.Plan(policy, tool.System(system_file(SYSTEMS["4 equal"])))
         assert f"{{.kinds = 1u << MOEV_KIND_{kind}}}" in plan.write_c()
+    policy["filter"][0]["only"] = []  # neither of them, by two limits that exclude each other
+    code = tool.Plan(policy, tool.System(system_file(SYSTEMS["4 equal"]))).write_c()
+    assert "MOEV_KIND_HEADS}" in code and "MOEV_KIND_SHARES}" in code and ".only = 0x3" in code
+
+
+def test_limited_by():
+    """Experts get only some of the tokens, so memory is their limit for longer."""
+    plan = make_plan(ROOT / "policies/few_cores_when_memory_limits.yaml", "16 clusters of 8")
+    found = {min(x.conditions[0].value): x.conditions[1].value for x in plan.limits}
+    assert found[0] > found[3], found
+    first = re.search(r"up to (\d+) tokens at once in the experts, and (\d+)", plan.report())
+    assert (found[0], found[3]) == (int(first[1]), int(first[2]))
 
 
 def test_report():
@@ -679,6 +727,7 @@ def main():
     test_notes()
     test_systems()
     test_shares()
+    test_limited_by()
     test_report()
     test_runtime(sys.argv[1], sys.argv[2], sys.argv[3:])
 

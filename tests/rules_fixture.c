@@ -61,8 +61,10 @@ static moev_condition random_condition(uint32_t *state)
         [MOEV_FACT_EXPERT] = 8, [MOEV_FACT_LAYER] = 3,  [MOEV_FACT_KIND] = MOEV_NUM_KINDS,
     };
     enum moev_fact fact = (enum moev_fact) draw(state, MOEV_NUM_FACTS);
+    /* The last compare, MOEV_ONE_OF, is not for a load. */
+    uint32_t compares = MOEV_NUM_COMPARES - (fact == MOEV_FACT_LOAD);
     return (moev_condition){.fact = fact,
-                            .compare = (enum moev_compare) draw(state, MOEV_NUM_COMPARES),
+                            .compare = (enum moev_compare) draw(state, compares),
                             .value = draw(state, most[fact])};
 }
 

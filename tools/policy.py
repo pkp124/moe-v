@@ -61,6 +61,16 @@ class PolicyError(Exception):
     pass
 
 
+def join_takes(takes):
+    """Joins takes of one list that follow each other: helping starts with the own part."""
+    found = []
+    for take in takes:
+        if found and take[0] == found[-1][0]:
+            found.pop()
+        found.append(take)
+    return tuple(found)
+
+
 def check_words(mapping, allowed, where):
     if not isinstance(mapping, dict):
         raise PolicyError(f"{where}: must be a mapping")
@@ -100,7 +110,7 @@ def number(text, where):
 def read_yaml(path):
     try:
         data = yaml.safe_load(Path(path).read_text())
-    except (OSError, yaml.YAMLError) as e:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise PolicyError(f"{path}: {e}") from None
     if not isinstance(data, dict):
         raise PolicyError(f"{path}: must be a mapping")
@@ -129,7 +139,11 @@ class System:
             caches = {k: m for k, m in mine.items() if m["kind"] == "cache"}
             level = next((k for k in caches if k not in {m["next"] for m in caches.values()}), None)
             shared = []  # levels that cores share
+            seen = set()
             while level in caches:
+                if level in seen:
+                    raise ValueError(f"the caches after {level} form a loop")
+                seen.add(level)
                 shared += [level] if caches[level]["per"] != "core" else []
                 level = caches[level]["next"]
             pads = [k for k, m in mine.items() if m["kind"] == "scratchpad"]
@@ -240,7 +254,7 @@ DEFAULT_TAKE = {"order": "mixed", "lists": "system", "divide": "work", "help": "
 
 
 class Plan:
-    def __init__(self, policy, system, model=None, given=None, explain=True):
+    def __init__(self, policy, system, model=None, given=None, explain=True, check=True):
         self.policy, self.system, self.model = policy, system, model
         self.notes = []
         self.name = str(policy.get("name", ""))
@@ -262,12 +276,13 @@ class Plan:
         self.ignore_speed = "equal" in ways
         self.limits = self.find_limits()
         self.lists = self.find_lists()
-        self.check_work()
+        if check:
+            tasks = self.check_work()
         self.wishes = self.find_wishes()
         self.parts = self.number_parts()
         self.takes = [self.takes_of(core) for core in system.cores]
         if explain:
-            self.explain(given)
+            self.explain(given, tasks)
 
     def note(self, text):
         if text not in self.notes:
@@ -276,40 +291,69 @@ class Plan:
     def is_divided(self, rule):
         return len({self.place(c, rule["lists"]) for c in self.system.cores}) > 1
 
-    def meaning(self):
-        """What the tables do. Two policies with the same meaning act alike here."""
+    def meaning(self, tasks):
+        """What the tables do with these tasks. Policies with the same meaning act alike here."""
         lists = []
         for t in self.lists:
             rule = self.rules[t.work]
             divide = rule["divide"] if self.is_divided(rule) else None
             lists.append((t.conditions, rule["order"], divide))
-        limits = [
-            {(x.kinds, x.conditions) for x in self.limits
-             if core.id in x.cores and x.kinds != frozenset(KIND_NUMBERS)}
-            for core in self.system.cores
+        barred = [
+            {i for i, (_, task) in enumerate(tasks)
+             if task["kind"] not in x.kinds and self.holds(x.conditions, task)}
+            for x in self.limits
         ]  # fmt: skip
-        return lists, self.takes, limits
+        known, cores = {}, []
+        for core, takes in zip(self.system.cores, self.takes):
+            limits = tuple(i for i, x in enumerate(self.limits) if core.id in x.cores)
+            if (takes, limits) not in known:
+                never = set().union(*(barred[i] for i in limits))
+                mine = {take[0] for take in takes}
+                allowed = {i for i, (t, _) in enumerate(tasks) if t in mine and i not in never}
+                useful = {tasks[i][0] for i in allowed}
+                steps = join_takes(take for take in takes if take[0] in useful)
+                other = [self.may_do(core, kind) for kind in (8, 9)]
+                known[takes, limits] = steps, allowed, other
+            cores.append(known[takes, limits])
+        return lists, cores
 
-    def explain(self, given):
-        """Notes every rule that can be left out without a change."""
+    def may_do(self, core, kind):
+        """Whether a core may run scores (8) or shares (9), which conditions never cover."""
+        return all(
+            core.id not in x.cores or x.conditions or kind in x.kinds for x in self.limits
+        )
+
+    def explain(self, given, tasks):
+        """Notes the rules that can all be left out together without a change."""
+        meaning = self.meaning(tasks)
+
+        rest = copy.deepcopy(self.policy)  # without the rules found so far
 
         def is_useless(change):
-            policy = copy.deepcopy(self.policy)
+            nonlocal rest
+            policy = copy.deepcopy(rest)
             change(policy)
             try:
-                return Plan(policy, self.system, self.model, given, False).meaning() == self.meaning()
+                plan = Plan(policy, self.system, self.model, given, False, False)
             except PolicyError:
                 return False
+            if plan.meaning(tasks) != meaning:
+                return False
+            rest = policy
+            return True
 
         for part in ("filter", "prefer"):
-            for i, rule in enumerate(self.policy.get(part) or []):
+            found = []
+            for i, rule in reversed(list(enumerate(self.policy.get(part) or []))):
                 group = rule.get("cores", rule.get("only_on")) if isinstance(rule, dict) else None
                 if group and not self.groups[group]:
                     continue  # the group has a note already
                 if rule == "near_weights" and any("near_weights" in n for n in self.notes):
                     continue
                 if is_useless(lambda policy: policy[part].pop(i)):
-                    self.note(f"{part}, rule {i + 1} makes no difference here")
+                    found.insert(0, f"{part}, rule {i + 1} makes no difference here")
+            for text in found:
+                self.note(text)
         takes = [("take", lambda policy: policy["take"])] if self.policy.get("take") else []
         takes += [
             (f"classes.{name}.take", lambda policy, name=name: policy["classes"][name]["take"])
@@ -569,7 +613,7 @@ class Plan:
 
     def find_lists(self):
         everyone = {c.id for c in self.system.cores}
-        lists, names = [], list(self.classes)
+        lists, names, is_full = [], list(self.classes), False
         for name in names:
             when = self.classes[name].get("when")
             if (when is None) != (name == names[-1]):
@@ -583,40 +627,72 @@ class Plan:
                 if f["work"] == name and self.groups[f["only_on"]]:
                     barred |= everyone - self.groups[f["only_on"]]
             for a in [()] if when is None else self.parse(when, f"classes.{name}"):
-                lists.append(Table(name, a, barred))
-                if not a:
-                    return lists  # it takes everything
+                if not is_full:
+                    lists.append(Table(name, a, barred))
+                is_full |= not a  # it takes everything
         return lists
 
     # Which work is possible
 
     def samples(self):
-        """Every combination of facts that the conditions can tell apart. Each is a task."""
-        conditions = [c for x in [*self.lists, *self.limits] for c in x.conditions]
+        """A task for every combination of facts that the conditions can tell apart. No possible one
+        is missing, but a few that no real batch can have may be included."""
+        conditions = {c for x in [*self.lists, *self.limits] for c in x.conditions}
 
-        def around(fact, low, high=None):
+        def around(fact, *more):
             step = Fraction(1, 200) if fact == "load" else 1
             values = {c.value + d for c in conditions if c.fact == fact for d in (-step, 0, step)}
-            return sorted(v for v in values | {low} if v >= low and (high is None or v <= high))
+            return sorted({*values, *more})
+
+        def distinct(tasks):
+            """The first of the tasks that the conditions can't tell apart."""
+            found = {}
+            for task in tasks:
+                tests = [c for c in conditions if c.fact in task]
+                found.setdefault(tuple(self.holds([c], task) for c in tests), task)
+            return list(found.values())
 
         model = self.model
-        load = around("load", Fraction(1, 200))
-        batches = sorted({*around("batch_tokens", 1), *around("tokens", 1)})
-        layers = around("layer", 0, model.layers - 1 if model else None)
-        experts = around("expert", 0, model.experts - 1 if model else None)
-        for kind in range(len(MATRICES)):
-            name = MATRICES[kind]
+        most = 1 << 24
+        batches = [b for b in around("batch_tokens", *around("tokens", 1, most)) if 1 <= b <= most]
+        amounts = []  # of an expert
+        for batch in batches:
+            highest = self.highest_load(batch)
+            for tokens in sorted({*(t for t in around("tokens", 1) if 1 <= t < batch), batch}):
+                # All experts in use have at least one token. So an expert has the average if it
+                # has one of one, and less than `tokens` times the average if it has more.
+                low, high = Fraction(tokens, batch), min(Fraction(tokens), highest)
+                for load in around("load", low, 1, high, high - Fraction(1, 200)):
+                    if low <= load <= high and (load < tokens or tokens == 1):
+                        amounts.append({"tokens": tokens, "batch_tokens": batch, "load": load})
+        layers = [x for x in around("layer", 0) if x >= 0 and (not model or x < model.layers)]
+        layers = distinct({"layer": x} for x in layers)
+        experts = [x for x in around("expert", 0) if x >= 0 and (not model or x < model.experts)]
+        experts = distinct({"expert": x} for x in experts)
+        none = [{"expert": None}]
+        whole = distinct({"tokens": b, "batch_tokens": b, "load": 1} for b in batches)
+        amounts = distinct(amounts)
+        for kind, name in enumerate(MATRICES):
             if name == "OUTPUT":
-                last = [model.layers] if model else [x for x in layers if x] or [1]
-                facts = itertools.product([1], [1], last, [None], [1])
+                last = [model.layers] if model else [x for x in around("layer", 1) if x > 0]
+                one = [{"tokens": 1, "batch_tokens": 1, "load": 1}]
+                facts = itertools.product(one, distinct({"layer": x} for x in last), none)
             elif name in KINDS["attention"]:
-                facts = ((b, b, x, None, 1) for b in batches for x in layers)
+                facts = itertools.product(whole, layers, none)
             else:
-                facts = itertools.product(batches, batches, layers, experts, load)
-            for tokens, batch, layer, expert, share in facts:
-                if tokens <= batch:
-                    yield {"kind": kind, "tokens": tokens, "batch_tokens": batch, "layer": layer,
-                           "expert": expert, "load": share}  # fmt: skip
+                facts = itertools.product(amounts, layers, experts)
+            for a, b, c in facts:
+                yield {"kind": kind, **a, **b, **c}
+
+    def highest_load(self, batch):
+        """No expert can have more times the average than this. The best case is a busy expert,
+        with all its other tokens spread over as many experts as possible."""
+        if not self.model:
+            return Fraction(batch)
+        total = batch * self.model.chosen
+        tokens = min(batch, (total + 1) // 2)
+        return min(Fraction(self.model.experts, self.model.chosen),
+                   Fraction(tokens * (total - tokens + 1), total))  # fmt: skip
 
     @staticmethod
     def holds(conditions, task):
@@ -626,19 +702,17 @@ class Plan:
 
     def check_work(self):
         for kind, text in ((8, "scores"), (9, "shares")):
-            if all(
-                any(c.id in x.cores and not x.conditions and kind not in x.kinds for x in self.limits)
-                for c in self.system.cores
-            ):
+            if not any(self.may_do(c, kind) for c in self.system.cores):
                 raise PolicyError(f"no core may run {text}")
         kinds_of_cores = {
             (tuple(c.id in t.barred for t in self.lists), tuple(c.id in x.cores for x in self.limits))
             for c in self.system.cores if c.vlen
         }  # fmt: skip
-        used = set()
+        used, tasks = set(), []
         for task in self.samples():
             index = next(i for i, t in enumerate(self.lists) if self.holds(t.conditions, task))
             used.add(self.lists[index].work)
+            tasks.append((index, task))
             against = [
                 task["kind"] not in x.kinds and self.holds(x.conditions, task) for x in self.limits
             ]
@@ -653,6 +727,7 @@ class Plan:
         for name in self.classes:
             if name not in used:
                 self.note(f"class {name} gets no work here")
+        return tasks
 
     def find_wishes(self):
         wishes = self.policy.get("prefer") or []
@@ -696,19 +771,13 @@ class Plan:
                 key = []
                 for w in self.wishes:
                     if w == "near_weights":
-                        key.append(far)
+                        key.append(far and len(self.system.memories) > 1)
                     elif self.groups[w["cores"]]:
                         key.append((core.id in self.groups[w["cores"]]) != (t.work == w["work"]))
                 entries.append(((*key, far, index), (index, part, far, back)))
-        takes = []
-        for _, take in sorted(entries):
-            if takes and take[0] == takes[-1][0]:
-                takes[-1] = take  # helping starts with the own part
-            else:
-                takes.append(take)
         if any(core.id in x.cores and not x.conditions and not x.kinds - {8, 9} for x in self.limits):
             return ()
-        return tuple(takes)
+        return join_takes(take for _, take in sorted(entries))
 
     # Output
 

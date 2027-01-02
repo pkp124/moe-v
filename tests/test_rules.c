@@ -547,6 +547,9 @@ static void test_refusals(void)
     REFUSED((f.rules.num_lists = 2, f.lists[0].num_conditions = 1,
              f.conditions[0][0].compare = MOEV_NUM_COMPARES),
             MOEV_ERR_SCHEDULE);
+    REFUSED((f.rules.num_lists = 2, f.lists[0].num_conditions = 1,
+             f.conditions[0][0] = (moev_condition){MOEV_FACT_LOAD, MOEV_ONE_OF, 1}),
+            MOEV_ERR_SCHEDULE);
     REFUSED(f.takes[1][0].list = 1, MOEV_ERR_SCHEDULE);
     REFUSED(f.harts[1].only = 1u << RULES_ONLY, MOEV_ERR_SCHEDULE);
     REFUSED((f.only[0].when = f.conditions[0], f.only[0].num_conditions = 1,
