@@ -42,6 +42,7 @@ COMPARE = {
     "<": "LESS", "<=": "AT_MOST", "==": "EQUAL", ">=": "AT_LEAST", ">": "MORE", "!=": "NOT_EQUAL",
     "in": "ONE_OF",
 }  # fmt: skip
+TOKENS_AT_ONCE = 8  # in a kernel, so a cut by tokens leaves at least as many to a slice
 TEST = {
     "<": lambda a, b: a < b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b,
     ">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "!=": lambda a, b: a != b,
@@ -52,6 +53,7 @@ Core = namedtuple("Core", "id name vlen cluster memory scratchpad speed")
 Condition = namedtuple("Condition", "fact compare value")
 Model = namedtuple("Model", "layers experts chosen")
 Cut = namedtuple("Cut", "parts share by_tokens")  # parts 0: until this share. Both 0: no cuts
+NO_CUT = Cut(0, 0, False)
 Table = namedtuple("Table", "work conditions barred")  # one moev_list. barred: ids of cores
 Limit = namedtuple("Limit", "cores kinds conditions")  # one moev_only
 RESERVED = """auto break case char const continue default do double else enum extern float for goto if
@@ -279,13 +281,12 @@ class Plan:
         self.ignore_speed = "equal" in ways
         self.limits = self.find_limits()
         self.lists = self.find_lists()
-        if check:
-            tasks = self.check_work()
+        self.tasks = self.check_work() if check else None
         self.wishes = self.find_wishes()
         self.parts = self.number_parts()
         self.takes = [self.takes_of(core) for core in system.cores]
         if explain:
-            self.explain(given, tasks)
+            self.explain(given)
 
     def note(self, text):
         if text not in self.notes:
@@ -297,10 +298,11 @@ class Plan:
     def meaning(self, tasks):
         """What the tables do with these tasks. Policies with the same meaning act alike here."""
         lists = []
+        cuts = self.real_cuts(tasks)
         for t in self.lists:
             rule = self.rules[t.work]
             divide = rule["divide"] if self.is_divided(rule) else None
-            lists.append((t.conditions, rule["order"], divide, self.cut_of(t.work)))
+            lists.append((t.conditions, rule["order"], divide, cuts[t.work]))
         barred = [
             {i for i, (_, task) in enumerate(tasks)
              if task["kind"] not in x.kinds and self.holds(x.conditions, task)}
@@ -320,14 +322,30 @@ class Plan:
             cores.append(known[takes, limits])
         return lists, cores
 
-    def cut_of(self, work):
-        """The cut of a class, or none where the runtime makes none."""
-        cut, rule = self.cuts[work], self.rules[work]
-        cores = self.system.cores
-        alone = len({self.place(c, rule["lists"]) for c in cores}) == len(cores)
-        if cut.parts == 1 or (not cut.parts and alone and (rule["help"] == "none" or len(cores) == 1)):
-            return Cut(0, 0, False)
-        return cut
+    def real_cuts(self, tasks):
+        """The cut of each class, or NO_CUT if it can't cut any of these tasks."""
+        found, seen = dict.fromkeys(self.classes, NO_CUT), {}
+        for index, task in tasks:
+            work = self.lists[index].work
+            cut, rule = self.cuts[work], self.rules[work]
+            if found[work] != NO_CUT or cut.parts == 1 or cut == NO_CUT:
+                continue
+            if cut.by_tokens and task["tokens"] <= TOKENS_AT_ONCE:
+                continue
+            against = tuple(
+                task["kind"] not in x.kinds and self.holds(x.conditions, task) for x in self.limits
+            )
+            if not cut.parts and (index, against) not in seen:
+                barred = self.lists[index].barred.union(
+                    *(x.cores for x, is_against in zip(self.limits, against) if is_against)
+                )
+                able = [c for c in self.system.cores if c.vlen and c.id not in barred]
+                owners = {self.place(c, rule["lists"]) for c in able}
+                # A list with one core that nobody helps stays whole.
+                seen[index, against] = len(able) > (1 if rule["help"] != "none" else len(owners))
+            if cut.parts or seen[index, against]:
+                found[work] = cut
+        return found
 
     def may_do(self, core, kind):
         """Whether a core may run scores (8) or shares (9), which conditions never cover."""
@@ -335,8 +353,9 @@ class Plan:
             core.id not in x.cores or x.conditions or kind in x.kinds for x in self.limits
         )
 
-    def explain(self, given, tasks):
+    def explain(self, given):
         """Notes the rules that can all be left out together without a change."""
+        tasks = self.tasks
         meaning = self.meaning(tasks)
 
         rest = copy.deepcopy(self.policy)  # without the rules found so far
@@ -566,7 +585,7 @@ class Plan:
     @staticmethod
     def read_cut(rule, where):
         if rule == "none":
-            return Cut(0, 0, False)
+            return NO_CUT
         check_words(rule, ["until", "parts", "by"], where)
         by = choose(rule.get("by", "depth"), ["depth", "tokens"], f"{where}.by")
         if ("until" in rule) == ("parts" in rule):
@@ -671,6 +690,8 @@ class Plan:
         """A task for every combination of facts that the conditions can tell apart. No possible one
         is missing, but a few that no real batch can have may be included."""
         conditions = {c for x in [*self.lists, *self.limits] for c in x.conditions}
+        if any(cut.by_tokens for cut in self.cuts.values()):
+            conditions.add(Condition("tokens", ">", TOKENS_AT_ONCE))  # others can't be cut
 
         def around(fact, *more):
             step = Fraction(1, 200) if fact == "load" else 1
@@ -918,7 +939,7 @@ class Plan:
 
     @staticmethod
     def show_cut(cut):
-        if not cut.parts and not cut.share:
+        if cut == NO_CUT:
             return "not cut"
         by = " by tokens" if cut.by_tokens else ""
         if cut.parts:
@@ -928,7 +949,8 @@ class Plan:
     def report(self):
         out = [f"{self.name} on {len(self.system.cores)} cores"]
         out += [f"  group {name}: {self.names(cores)}" for name, cores in self.groups.items()]
-        cuts = [(t.work, self.show_cut(self.cut_of(t.work))) for t in self.lists]
+        real = self.real_cuts(self.tasks)
+        cuts = [(t.work, self.show_cut(real[t.work])) for t in self.lists]
         if len({cut for _, cut in cuts}) == 1:
             out.append(f"  tasks are {cuts[0][1]}")
         else:

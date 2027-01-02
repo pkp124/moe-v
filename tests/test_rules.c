@@ -623,7 +623,16 @@ static void test_slices(void)
 }
 
 /* A next_task that cuts every task in three, and can make a mistake. */
-enum { NO_MISTAKE, REPEATS, SKIPS, MIXES, TOO_MANY, NO_SUCH_SLICE, NUM_MISTAKES };
+enum {
+    NO_MISTAKE,
+    REPEATS,
+    SKIPS,
+    MIXES,
+    TOO_MANY,
+    NO_SUCH_SLICE,
+    NO_SUCH_GATE_SLICE,
+    NUM_MISTAKES
+};
 typedef struct {
     atomic_uint next;
     int mistake;
@@ -635,6 +644,9 @@ static moev_slice next_third(const moev_run *run, void *state, uint32_t hart)
     (void) hart;
     const uint32_t last = 3 * TASKS - 1; /* of a down task, so that nobody waits for it */
     uint32_t i = atomic_fetch_add(&c->next, 1);
+    if (i == 0 && c->mistake == NO_SUCH_GATE_SLICE) { /* the down tasks of its expert wait */
+        return (moev_slice){.task = run->list[0], .number = 5, .count = 3};
+    }
     if (i > last || (i == last && c->mistake == SKIPS)) {
         return (moev_slice){0};
     }

@@ -82,7 +82,7 @@ A task multiplies one panel of weights. Cut into slices, it can keep several cor
 | `parts: 4` | 4, or fewer if the task is too small. At most 16 |
 | `none` | 1 |
 
-What a core still has to do is the work in its list from this task on, divided by the cores that own the list. Gate and up tasks come first and are counted without the down tasks. `until` never cuts a list that only one core takes from, and makes at most 16 slices.
+What a core still has to do is the work in its list from this task on, divided by the cores that own the list. Gate and up tasks come first and are counted without the down tasks. Tasks that a filter leaves to other cores are counted apart. `until` never cuts a list that only one core takes from, and makes at most 16 slices.
 
 `by` says where the cuts are, as in `{ parts: 4, by: tokens }`:
 
@@ -91,7 +91,7 @@ What a core still has to do is the work in its list from this task on, divided b
 | `depth` (default) | Some of the weights, all tokens | The cores add their sums | 2 inputs, and 8 kB with `until` |
 | `tokens` | All weights, some of the tokens | Each slice reads the weights again | 8 tokens |
 
-So one token can't be cut by tokens. [ADR 0023](adr/0023-slices.md) has the reasons and measurements.
+So one token can't be cut by tokens, and the report says that such a class is not cut. [ADR 0023](adr/0023-slices.md) has the reasons and measurements.
 
 **Groups of cores**
 

@@ -15,7 +15,7 @@ A task is one panel of weights for all tokens of its expert ([ADR 0014](0014-til
 | --- | --- | --- | --- |
 | **By depth:** each slice has some inputs, and all tokens | Once | Cores add their int32 sums | Yes |
 | By tokens: each slice has all weights, and some tokens | Once for each slice | Nothing | No |
-| By columns: narrower panels | Once | Nothing | Yes, but 64 columns already are the fewest that keep a wide core's registers full ([ADR 0002](0002-weight-layout.md)) |
+| By columns: narrower panels | Once | Nothing | Yes, but 64 columns already are the fewest that keep a wide core's registers full ([ADR 0002](0002-shared-weight-layout.md)) |
 
 ```mermaid
 flowchart LR

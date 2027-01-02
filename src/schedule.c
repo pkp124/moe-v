@@ -341,9 +341,16 @@ static bool start_slice(const moev_run *run, const moev_slice *slice, uint32_t h
          * tasks are visible once the counter reads 0. */
         if (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
             MOEV_TRACE_BEGIN(hart, WAIT_EXPERT, task->expert);
-            while (atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
+            bool is_broken = false;
+            while (!is_broken &&
+                   atomic_load_explicit(&s->unfinished[task->expert], memory_order_acquire) != 0) {
+                /* A slice that was not run never finishes. The run is refused anyway. */
+                is_broken = atomic_load_explicit(&s->broken_rules, memory_order_relaxed);
             }
             MOEV_TRACE_END(hart, WAIT_EXPERT);
+            if (is_broken) {
+                return false;
+            }
         }
     }
     return true;

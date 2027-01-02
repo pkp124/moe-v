@@ -163,15 +163,16 @@ enum moev_divide {
  * Its tasks can be cut. Each one gets the same number of `slices`, or as few slices as
  * possible so that each is at most `share_left` / 100 of what a hart still has to do on
  * average. That is the work from this task to the end of its part of the list, for all
- * harts that start with this part. If that is a single hart, and no other hart helps, its
- * tasks stay whole. */
+ * harts that start with this part. Gate and up tasks are counted without down tasks, and
+ * tasks that other harts may run are counted apart. If that is a single hart, and no other hart
+ * helps, its tasks stay whole. */
 typedef struct {
     const moev_condition *when;
     uint32_t num_conditions; /* 0 for the last list, and only for that one */
     enum moev_order order;
     enum moev_divide divide;
     uint32_t slices;     /* at most MOEV_MAX_SLICES. 0: see share_left */
-    uint32_t share_left; /* 0: tasks are not cut */
+    uint32_t share_left; /* at most 10000. 0: tasks are not cut */
     bool by_tokens;      /* as in moev_slice */
 } moev_list;
 
@@ -231,7 +232,8 @@ typedef struct {
  *
  * Harts call it at the same time. It must hand out every task in run->tasks
  * exactly once, or every slice of it, only to harts that may run it, and give each hart
- * all its gate and up tasks before any down task. Otherwise the run can hang. */
+ * all its gate and up tasks before any down task. Otherwise the run can hang. A slice that
+ * can't exist is not run, and moev_run_finish() returns MOEV_ERR_TASKS. */
 typedef moev_slice (*moev_next_task_fn)(const moev_run *run, void *state, uint32_t hart);
 
 /* {0} is a valid schedule: tasks in mixed order that any hart may run, and

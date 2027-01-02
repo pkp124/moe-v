@@ -403,7 +403,7 @@ def holds(when, task, t):
     return True
 
 
-def check_random(policy, t, cores):
+def check_random(policy, t, cores, cut_classes):
     groups = {"fast": cores.fast, "slow": cores.slow, "half": half_of_clusters(cores)}
 
     def class_of(task):
@@ -450,6 +450,7 @@ def check_random(policy, t, cores):
         for i in stage:
             lists[who_may[t.tasks[i]]].append(i)
         for (harts, name), tasks in lists.items():
+            assert name in cut_classes or all(t.slices[i][0] == 1 for i in tasks), name
             check_slices(t, tasks, policy["classes"][name].get("cut", policy["cut"]), len(harts))
 
 
@@ -477,7 +478,7 @@ def random_plans(count):
 
 def test_runtime(compiler, include, sources):
     assert {p.stem for p in POLICIES} == set(CHECKS)
-    cases, tables, text = [], [], []
+    cases, tables, text, cut_classes = [], [], [], {}
     for path in POLICIES:
         for system in SYSTEMS:
             # Only this policy depends on the model.
@@ -490,6 +491,8 @@ def test_runtime(compiler, include, sources):
                             text.append(f"{len(tables) - 1} {run[0]} {run[1]} {groups} -1")
                             cases.append((path.stem, system, m, run))
     for policy, system, plan in random_plans(100):
+        real = plan.real_cuts(plan.tasks)
+        cut_classes[policy["name"]] = {c for c, cut in real.items() if cut != tool.NO_CUT}
         tables.append(plan.write_c(f"policy{len(tables)}"))
         for tokens, layer in ((1, 0), (64, 7)):
             for run in make_runs("olmoe", tokens, layer):
@@ -517,7 +520,7 @@ def test_runtime(compiler, include, sources):
         assert done == {i: trace.slices[i][0] for i in range(len(trace.tasks))}, where
         try:
             if isinstance(name, dict):
-                check_random(name, trace, systems[system])
+                check_random(name, trace, systems[system], cut_classes[name["name"]])
             else:
                 CHECKS[name](trace, systems[system])
         except AssertionError:
@@ -692,6 +695,25 @@ def test_notes():
             notes = re.findall("  note: (.*)", result.stdout)
             assert result.returncode == 0 and len(notes) == len(wanted), f"{text}{result}"
             assert all(w in n for w, n in zip(wanted, notes)), f"{text}{notes}"
+        # Cuts that the runtime can't make are not reported as cuts.
+        one = "groups: { one: { pick: 1 } }\nfilter: [{ work: d, only_on: one }]\n"
+        classes = "classes: { d: { when: kind == down, cut: %s }, rest: { cut: none } }\n"
+        for cut, more, is_cut in (
+            ("{ until: share_left <= 0.1 }", "", True),
+            ("{ until: share_left <= 0.1 }", one, False),
+            ("{ until: share_left <= 0.1 }", "take: { lists: core }\n", True),
+            ("{ until: share_left <= 0.1 }", "take: { lists: core, help: none }\n", False),
+            ("{ parts: 4 }", one, True),
+            ("{ parts: 4, by: tokens }", "", True),
+        ):
+            result = try_policy(folder, START + classes % cut + more)
+            assert result.returncode == 0, result
+            assert ("  d: tasks are cut" in result.stdout) == is_cut, f"{cut} {more}{result}"
+            assert ("classes.d.cut makes no difference" in result.stdout) != is_cut, result
+        for tokens in (1, 8, 9):
+            text = f"classes: {{ a: {{ when: batch_tokens == {tokens}, cut: {{ parts: 4, by: tokens }} }}, "
+            result = try_policy(folder, START + "cut: none\n" + text + "rest: {} }\n")
+            assert ("  a: tasks are cut" in result.stdout) == (tokens > 8), result
         result = try_policy(folder, "schema: 1\nuse: balanced\nwith: { size: 1/4 }\n")
         assert result.returncode == 0, result
     # Without `lists: memory`, the wish has nothing to choose from.
