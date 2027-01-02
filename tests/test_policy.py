@@ -582,6 +582,8 @@ ACCEPTED = {  # a file for 2n2w, and its notes
     FAST + "filter: [{ cores: slow, only: [down, scores, shares] },\n"
     "  { cores: slow, only: [experts, scores, shares] }]\n": ["filter, rule 2 makes no difference"],
     FAST + "filter: [{ cores: slow, only: [down, scores] }]\n": [],
+    FAST + "filter: [{ cores: slow, only: [experts, attention, output, scores] }]\n": [],
+    "classes: { a: { when: load < 1 }, c: {} }\n": [],
     # A load depends on the number of tokens: with one or two, no expert has twice the average.
     FAST + "classes: { a: { when: load >= 2 }, c: {} }\n"
     "filter: [{ work: a, only_on: fast }, { cores: fast, only: [attention], when: batch_tokens <= 2 }]\n":

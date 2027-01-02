@@ -128,7 +128,7 @@ With CMake, add `GROUPS one=p1.c1`. A whole processor is `p1`, and several are s
 ## What the tool refuses, and what it only reports
 
 - **Refused:** unknown words, system details, work that no core may do, a last class with a condition, and layers or experts that the model doesn't have (with `--model`).
-- **Reported:** rules that make no difference on this system, such as "fast cores" where all are equal, classes that get no work, and rules that the runtime can't follow yet. The tool finds them by leaving out each rule and comparing the result.
+- **Reported:** rules that make no difference on this system, such as "fast cores" where all are equal, classes that get no work, and rules that the runtime can't follow yet. All reported rules can be left out together. A wish between two classes that never occur in the same batch is not noticed.
 
 Speeds of cores were measured for VLEN 256 and 1024 only. A policy that needs the speed of another core is refused.
 
