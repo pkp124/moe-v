@@ -234,6 +234,18 @@ static void copy(int8_t *out, const int8_t *x, size_t count)
     }
 }
 
+static void add_int32(void *y, const void *x, size_t count)
+{
+    int32_t *to = y;
+    const int32_t *from = x;
+    for (size_t vl, i = 0; i < count; i += vl) {
+        vl = __riscv_vsetvl_e32m8(count - i);
+        vint32m8_t sum = __riscv_vadd_vv_i32m8(__riscv_vle32_v_i32m8(to + i, vl),
+                                               __riscv_vle32_v_i32m8(from + i, vl), vl);
+        __riscv_vse32_v_i32m8(to + i, sum, vl);
+    }
+}
+
 const moev_float_ops moev_float_ops_rvv = {
     .name = "float_ops_rvv",
     .all_finite = all_finite,
@@ -247,4 +259,5 @@ const moev_float_ops moev_float_ops_rvv = {
     .quantize = quantize,
     .add_scaled = add_scaled,
     .copy = copy,
+    .add_int32 = add_int32,
 };

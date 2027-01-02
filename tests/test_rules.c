@@ -9,14 +9,18 @@
 #include <string.h>
 
 enum { EXPERTS = 8, PANELS = 5, TASKS = EXPERTS * 3 * PANELS, BLOCK = 1536, CUT = 128 };
+/* Large enough for 3 slices by share_left. The last place for a cut is not at the end. */
+enum { WEIGHTS = 3 * MOEV_SMALLEST_SLICE + CUT / 2 };
 enum { MANY_HARTS = 600 };
 enum { BATCH = 12, LAYER = 1 };
 
 static const uint32_t expert_tokens[EXPERTS] = {3, 40, 1, 12, 7, 12, 2, 23};
 
 static moev_task tasks[TASKS];
-static atomic_uint ran_on[TASKS]; /* hart + 1 */
-static atomic_uint left[EXPERTS]; /* gate and up tasks */
+static atomic_uint ran_on[TASKS];         /* a bit for each of the first 32 harts */
+static atomic_uint started[TASKS];        /* a bit for each slice */
+static _Atomic uint64_t left[TASKS];      /* bytes times tokens */
+static _Atomic uint64_t gate_up[EXPERTS]; /* the same, for these tasks together */
 static moev_worker workers[MANY_HARTS];
 static bool yields = true;
 
@@ -29,8 +33,9 @@ static void make_tasks(void)
                                .stage = kind == MOEV_KIND_DOWN ? MOEV_DOWN : MOEV_GATE_UP,
                                .kind = (enum moev_kind) kind,
                                .tokens = expert_tokens[expert],
-                               .weight_bytes = kind == MOEV_KIND_DOWN ? BLOCK / 2 : BLOCK,
-                               .cut_bytes = CUT};
+                               .weight_bytes = kind == MOEV_KIND_DOWN ? WEIGHTS / 2 : WEIGHTS,
+                               .cut_bytes = CUT,
+                               .cut_tokens = 4};
     }
     for (uint32_t h = 0; h < MANY_HARTS; h++) {
         workers[h] = (moev_worker){.fast_bytes = 8 * BLOCK, .fetch = moev_fetch_to_cache};
@@ -42,16 +47,20 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     (void) context;
     const moev_task *task = block->task;
     if (task->stage == MOEV_DOWN) {
-        CHECK(atomic_load(&left[task->expert]) == 0, "expert %u is not ready", task->expert);
+        CHECK(atomic_load(&gate_up[task->expert]) == 0, "expert %u is not ready", task->expert);
     }
     if (yields) {
         sched_yield(); /* lets the other harts get ahead */
     }
     if (moev_block_is_last(block)) {
-        uint32_t before = atomic_exchange(&ran_on[task - tasks], hart + 1);
-        CHECK(before == 0, "task %td ran twice", task - tasks);
+        uint32_t slice = 1u << block->slice.number;
+        uint32_t before = atomic_fetch_or(&started[task - tasks], slice);
+        CHECK(!(before & slice), "task %td ran twice", task - tasks);
+        atomic_fetch_or(&ran_on[task - tasks], 1u << hart % 32);
+        uint64_t done = (uint64_t) block->slice_bytes * block->tokens;
+        atomic_fetch_sub(&left[task - tasks], done);
         if (task->stage == MOEV_GATE_UP) {
-            atomic_fetch_sub(&left[task->expert], 1);
+            atomic_fetch_sub(&gate_up[task->expert], done);
         }
     }
 }
@@ -99,9 +108,11 @@ static moev_status run_threads(const moev_schedule *schedule, uint32_t harts)
     void *workspace = new_workspace(&run);
     for (uint32_t i = 0; i < TASKS; i++) {
         atomic_init(&ran_on[i], 0);
+        atomic_init(&started[i], 0);
+        atomic_init(&left[i], (uint64_t) tasks[i].weight_bytes * tasks[i].tokens);
     }
     for (uint32_t e = 0; e < EXPERTS; e++) {
-        atomic_init(&left[e], 2 * PANELS);
+        atomic_init(&gate_up[e], 2ull * PANELS * WEIGHTS * expert_tokens[e]);
     }
     moev_status status = moev_run_init(&run, workspace);
     if (status == MOEV_OK) {
@@ -113,6 +124,9 @@ static moev_status run_threads(const moev_schedule *schedule, uint32_t harts)
             CHECK(pthread_join(threads[h], NULL) == 0, "thread %u", h);
         }
         status = moev_run_finish(&run);
+        for (uint32_t i = 0; i < TASKS && status == MOEV_OK; i++) {
+            CHECK(atomic_load(&left[i]) == 0, "task %u was not done once", i);
+        }
     }
     free(workspace);
     return status;
@@ -192,7 +206,11 @@ static void test_random_rules(void)
             moev_status status = run_threads(&f.schedule, harts);
             CHECK(status == MOEV_OK, "seed %u, %u harts: status %d", seed, harts, (int) status);
             for (uint32_t i = 0; i < TASKS; i++) {
-                check_allowed(&f.rules, &tasks[i], atomic_load(&ran_on[i]) - 1, seed);
+                for (uint32_t h = 0; h < harts; h++) {
+                    if (atomic_load(&ran_on[i]) >> h & 1) {
+                        check_allowed(&f.rules, &tasks[i], h, seed);
+                    }
+                }
             }
         }
     }
@@ -325,7 +343,7 @@ static void test_schedules_of_the_study(void)
         for (uint32_t finished = 0; finished != (1u << STUDY_HARTS) - 1;) {
             uint32_t hart = next_random(&random) % STUDY_HARTS;
             const moev_task *wanted = study_next(&s, which, hart);
-            const moev_task *task = moev_next_by_rules(&run, NULL, hart);
+            const moev_task *task = moev_next_by_rules(&run, NULL, hart).task;
             CHECK(task && wanted ? is_equal(task, wanted) : task == wanted,
                   "schedule %d: call %u, of hart %u", which, count, hart);
             count += task != NULL;
@@ -350,7 +368,8 @@ static void test_same_as_built_in(void)
     CHECK(moev_run_init(&a, workspace_a) == MOEV_OK, "rules");
     CHECK(moev_run_init(&b, workspace_b) == MOEV_OK, "built-in");
     for (uint32_t i = 0; i <= TASKS; i++) {
-        CHECK(moev_next_by_rules(&a, NULL, 0) == moev_next_shared(&b, NULL, 0), "task %u", i);
+        CHECK(moev_next_by_rules(&a, NULL, 0).task == moev_next_shared(&b, NULL, 0).task, "task %u",
+              i);
     }
     free(workspace_a);
     free(workspace_b);
@@ -371,7 +390,8 @@ static void test_limit_elsewhere(void)
     CHECK(moev_run_init(&a, workspace_a) == MOEV_OK, "rules");
     CHECK(moev_run_init(&b, workspace_b) == MOEV_OK, "built-in");
     for (uint32_t i = 0; i <= TASKS; i++) {
-        CHECK(moev_next_by_rules(&a, NULL, 0) == moev_next_shared(&b, NULL, 0), "task %u", i);
+        CHECK(moev_next_by_rules(&a, NULL, 0).task == moev_next_shared(&b, NULL, 0).task, "task %u",
+              i);
     }
     free(workspace_a);
     free(workspace_b);
@@ -387,7 +407,7 @@ static void *claim_all(void *hart)
     for (uint32_t round = 0; round < RACE_ROUNDS; round++) {
         pthread_barrier_wait(&race_start);
         const moev_task *task;
-        while ((task = moev_next_by_rules(&race_run, NULL, *(uint32_t *) hart))) {
+        while ((task = moev_next_by_rules(&race_run, NULL, *(uint32_t *) hart).task)) {
             atomic_fetch_add_explicit(&claims[task - tasks], 1, memory_order_relaxed);
         }
         pthread_barrier_wait(&race_start);
@@ -438,9 +458,9 @@ static void test_one_kind(void)
     f.harts[2].only = 2;
     CHECK(run_threads(&f.schedule, HARTS) == MOEV_OK, "one kind");
     for (uint32_t i = 0; i < TASKS; i++) {
-        uint32_t hart = atomic_load(&ran_on[i]) - 1;
-        CHECK(hart != 2 && (hart != 1 || tasks[i].kind == MOEV_KIND_DOWN), "task %u on hart %u", i,
-              hart);
+        uint32_t harts = atomic_load(&ran_on[i]);
+        CHECK(!(harts & 4) && (!(harts & 2) || tasks[i].kind == MOEV_KIND_DOWN),
+              "task %u on harts %x", i, harts);
     }
     CHECK(!moev_may_do(&f.schedule, 1, MOEV_KIND_HEADS), "heads");
     CHECK(moev_may_do(&f.schedule, 1, MOEV_KIND_DOWN), "down");
@@ -462,7 +482,7 @@ static void test_parts(void)
     f.takes[2][0].part = f.takes[3][0].part = 1;
     CHECK(run_threads(&f.schedule, 4) == MOEV_OK, "parts");
     for (uint32_t i = 0; i < TASKS; i++) {
-        uint32_t hart = atomic_load(&ran_on[i]) - 1;
+        uint32_t hart = (uint32_t) __builtin_ctz(atomic_load(&ran_on[i]));
         CHECK(hart / 2 == tasks[i].expert % 2, "expert %u on hart %u", tasks[i].expert, hart);
     }
 }
@@ -490,7 +510,7 @@ static void test_near_then_busy(void)
         CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
         uint32_t before = 0;
         for (uint32_t i = 0; i < TASKS; i++) {
-            const moev_task *task = moev_next_by_rules(&run, NULL, hart);
+            const moev_task *task = moev_next_by_rules(&run, NULL, hart).task;
             CHECK(task, "hart %u: task %u", hart, i);
             bool is_down = task->stage == MOEV_DOWN;
             bool is_far = task->expert % HARTS != hart;
@@ -498,7 +518,7 @@ static void test_near_then_busy(void)
             CHECK(place >= before, "hart %u: task %u comes too late", hart, i);
             before = place;
         }
-        CHECK(!moev_next_by_rules(&run, NULL, hart), "hart %u: too many tasks", hart);
+        CHECK(!moev_next_by_rules(&run, NULL, hart).task, "hart %u: too many tasks", hart);
         free(workspace);
     }
     CHECK(run_threads(&f.schedule, HARTS) == MOEV_OK, "near, then busy");
@@ -521,6 +541,120 @@ static void test_many_workers(void)
         CHECK(run_threads(&schedule, MANY_HARTS) == MOEV_OK, "per %u", per);
     }
     CHECK(run_threads(&moev_default_schedule, MANY_HARTS) == MOEV_OK, "built-in");
+}
+
+/* Plays one hart after another, and compares the slices of each task with what the work
+ * that is left asks for. Every owner has the experts with the same remainder. */
+static void check_slices(const moev_list *list, uint32_t per_owner, uint32_t helper)
+{
+    enum { HARTS = 4 };
+    rules_fixture f;
+    rules_simple(&f, HARTS);
+    f.lists[0] = *list;
+    f.lists[0].divide = MOEV_DIVIDE_EXPERTS;
+    for (uint32_t h = 0; h < HARTS; h++) {
+        f.takes[h][0].part = h / per_owner;
+        f.takes[h][0].help = h == helper;
+    }
+    moev_run run = make_run(&f.schedule, HARTS);
+    void *workspace = new_workspace(&run);
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "slices");
+
+    const uint32_t owners = HARTS / per_owner;
+    uint64_t rest[2][HARTS] = {{0}};
+    for (uint32_t i = 0; i < TASKS; i++) {
+        rest[tasks[i].stage][tasks[i].expert % owners] += work(&tasks[i]);
+    }
+    uint32_t seen = 0;
+    for (uint32_t o = 0; o < owners; o++) {
+        for (moev_slice s; (s = moev_next_by_rules(&run, NULL, o * per_owner)).task;) {
+            const moev_task *task = s.task;
+            CHECK(task->expert % owners == o || o * per_owner == helper, "another owner");
+            uint64_t *now = &rest[task->stage][task->expert % owners];
+            uint32_t most = list->by_tokens ? (task->tokens + 3) / 4
+                            : list->slices  ? (uint32_t) task->weight_bytes / CUT
+                                            : (uint32_t) task->weight_bytes / MOEV_SMALLEST_SLICE;
+            most = most > MOEV_MAX_SLICES ? MOEV_MAX_SLICES : most;
+            bool alone = per_owner == 1 && (helper >= HARTS || helper == task->expert % owners);
+            uint32_t wanted = 1;
+            while (wanted < most &&
+                   (list->slices ? wanted < list->slices
+                                 : list->share_left && !alone &&
+                                       (double) work(task) / wanted >
+                                           (double) list->share_left / 100 * (double) *now /
+                                               per_owner * (1 + 1e-12))) {
+                wanted++;
+            }
+            CHECK(s.count == wanted, "%u slices instead of %u, with %u per owner", s.count, wanted,
+                  per_owner);
+            CHECK(s.by_tokens == list->by_tokens, "the other kind of slice");
+            for (uint32_t i = 1; i < s.count; i++) { /* one after another */
+                moev_slice next = moev_next_by_rules(&run, NULL, o * per_owner);
+                CHECK(next.task == task && next.number == i && next.count == s.count, "slice %u",
+                      i);
+            }
+            CHECK(s.number == 0, "starts with slice %u", s.number);
+            *now -= work(task);
+            seen++;
+        }
+    }
+    CHECK(seen == TASKS, "%u tasks", seen);
+    free(workspace);
+}
+
+static void test_slices(void)
+{
+    static const uint32_t shares[] = {1, 25, 50, 100, 400, 10000};
+    for (uint32_t i = 0; i < 2 * 3 * 3 * 3; i++) {
+        moev_list list = {.by_tokens = i % 2, .order = (enum moev_order)(i / 2 % 3)};
+        uint32_t per_owner = 1u << i / 6 % 3;
+        uint32_t helper = i / 18 == 0 ? UINT32_MAX : i / 18 == 1 ? 0 : 2;
+        check_slices(&list, per_owner, helper);
+        for (uint32_t n = 1; n <= MOEV_MAX_SLICES; n++) {
+            list.slices = n;
+            check_slices(&list, per_owner, helper);
+        }
+        list.slices = 0;
+        for (uint32_t n = 0; n < sizeof shares / sizeof shares[0]; n++) {
+            list.share_left = shares[n];
+            check_slices(&list, per_owner, helper);
+        }
+    }
+}
+
+/* A next_task that cuts every task in three, and can make a mistake. */
+enum { NO_MISTAKE, REPEATS, SKIPS, MIXES, TOO_MANY, NO_SUCH_SLICE, NUM_MISTAKES };
+typedef struct {
+    atomic_uint next;
+    int mistake;
+} cutter;
+
+static moev_slice next_third(const moev_run *run, void *state, uint32_t hart)
+{
+    cutter *c = state;
+    (void) hart;
+    const uint32_t last = 3 * TASKS - 1; /* of a down task, so that nobody waits for it */
+    uint32_t i = atomic_fetch_add(&c->next, 1);
+    if (i > last || (i == last && c->mistake == SKIPS)) {
+        return (moev_slice){0};
+    }
+    moev_slice slice = {.task = run->list[i / 3], .number = i % 3, .count = 3};
+    if (i == last) {
+        slice.number = c->mistake == REPEATS ? 1 : c->mistake == NO_SUCH_SLICE ? 3 : 2;
+        slice.count = c->mistake == MIXES ? 4 : c->mistake == TOO_MANY ? 17 : 3;
+    }
+    return slice;
+}
+
+static void test_slices_from_function(void)
+{
+    for (int mistake = 0; mistake < NUM_MISTAKES; mistake++) {
+        cutter c = {.mistake = mistake};
+        moev_schedule schedule = {.next_task = next_third, .state = &c};
+        moev_status status = run_threads(&schedule, 3);
+        CHECK(status == (mistake ? MOEV_ERR_TASKS : MOEV_OK), "mistake %d: status %d", mistake,
+              (int) status);
+    }
 }
 
 static void test_refusals(void)
@@ -551,6 +685,9 @@ static void test_refusals(void)
              f.conditions[0][0] = (moev_condition){MOEV_FACT_LOAD, MOEV_ONE_OF, 1}),
             MOEV_ERR_SCHEDULE);
     REFUSED(f.takes[1][0].list = 1, MOEV_ERR_SCHEDULE);
+    REFUSED(f.lists[0].slices = MOEV_MAX_SLICES + 1, MOEV_ERR_SCHEDULE);
+    REFUSED(f.lists[0].slices = f.lists[0].share_left = 2, MOEV_ERR_SCHEDULE);
+    REFUSED(f.lists[0].share_left = 10001, MOEV_ERR_SCHEDULE);
     REFUSED(f.harts[1].only = 1u << RULES_ONLY, MOEV_ERR_SCHEDULE);
     REFUSED((f.only[0].when = f.conditions[0], f.only[0].num_conditions = 1,
              f.conditions[0][0].fact = MOEV_NUM_FACTS),
@@ -585,6 +722,8 @@ int main(void)
     test_same_as_built_in();
     test_schedules_of_the_study();
     test_random_rules();
+    test_slices();
+    test_slices_from_function();
     test_limit_elsewhere();
     test_races();
     test_one_kind();

@@ -14,8 +14,7 @@ size_t moev_rules_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint
  * except whether every task has a hart, and whether it fits there. */
 moev_status moev_rules_init(const moev_run *run, struct moev_rules_state *state);
 
-const moev_task *moev_rules_next(const moev_run *run, struct moev_rules_state *state,
-                                 uint32_t hart);
+moev_slice moev_rules_next(const moev_run *run, struct moev_rules_state *state, uint32_t hart);
 
 /* Whether a hart may run a task that the rules did not hand out. */
 bool moev_rules_allow(const moev_run *run, const struct moev_rules_state *state,

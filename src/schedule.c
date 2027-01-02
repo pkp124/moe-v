@@ -10,24 +10,29 @@
 struct moev_run_state {
     alignas(MOEV_WORKSPACE_ALIGN) atomic_uint next;
     alignas(MOEV_WORKSPACE_ALIGN) atomic_uint broken_rules;
-    atomic_uint *unfinished; /* per expert: gate and up tasks still to finish */
-    atomic_uint *started;    /* per task */
+    atomic_uint *unfinished; /* per expert: gate and up tasks to finish, in units of WHOLE */
+    atomic_uint *started;    /* per task: its number of slices << 16, and a bit for each */
+    atomic_uint *summed;     /* per task: slices that have added their sums, and LOCKED */
     struct moev_rules_state *rules;
 };
 
+/* Numbers of slices are at most this, so every slice of a task has a whole part of it. */
+enum { WHOLE = MOEV_MAX_SLICES, LOCKED = 1 << 16 };
+_Static_assert(MOEV_MAX_SLICES <= 16, "the bits of started");
+
 const moev_schedule moev_default_schedule = {.start_apart = 10368, .order = MOEV_ORDER_MIXED};
 
-const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t hart)
+moev_slice moev_next_shared(const moev_run *run, void *state, uint32_t hart)
 {
     (void) state;
     (void) hart;
     /* The tasks were written before the harts started, so the counter does not
      * have to order any other memory access. */
     uint32_t i = atomic_fetch_add_explicit(&run->state->next, 1, memory_order_relaxed);
-    return i < run->num_tasks ? run->list[i] : NULL;
+    return (moev_slice){.task = i < run->num_tasks ? run->list[i] : NULL};
 }
 
-const moev_task *moev_next_by_rules(const moev_run *run, void *state, uint32_t hart)
+moev_slice moev_next_by_rules(const moev_run *run, void *state, uint32_t hart)
 {
     (void) state;
     return moev_rules_next(run, run->state->rules, hart);
@@ -209,7 +214,7 @@ size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32
 {
     /* The list is there twice, because mixed order is not made in place. */
     size_t bytes = sizeof(struct moev_run_state) + (size_t) num_tasks * 2 * sizeof(moev_task *) +
-                   ((size_t) num_experts + num_tasks) * sizeof(atomic_uint);
+                   ((size_t) num_experts + (size_t) num_tasks * 2) * sizeof(atomic_uint);
     return align_up(bytes) + moev_rules_workspace_bytes(num_tasks, num_experts, num_workers);
 }
 
@@ -229,6 +234,7 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     const moev_task **list = sorted + run->num_tasks;
     s->unfinished = (atomic_uint *) (list + run->num_tasks);
     s->started = s->unfinished + run->num_experts;
+    s->summed = s->started + run->num_tasks;
     s->rules = NULL;
 
     atomic_init(&s->next, 0);
@@ -241,16 +247,17 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     for (uint32_t i = 0; i < run->num_tasks; i++) {
         const moev_task *task = &run->tasks[i];
         atomic_init(&s->started[i], 0);
+        atomic_init(&s->summed[i], 0);
         if (task->stage == MOEV_GATE_UP) {
             gate_up++;
-            atomic_fetch_add_explicit(&s->unfinished[task->expert], 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&s->unfinished[task->expert], WHOLE, memory_order_relaxed);
         }
     }
 
     run->state = s;
     run->list = NULL;
     if (run->schedule->rules) {
-        size_t used = align_up((size_t) ((char *) (s->started + run->num_tasks) - (char *) s));
+        size_t used = align_up((size_t) ((char *) (s->summed + run->num_tasks) - (char *) s));
         s->rules = (struct moev_rules_state *) ((char *) workspace + used);
         status = moev_rules_init(run, s->rules);
         if (status != MOEV_OK || !run->schedule->next_task) {
@@ -268,15 +275,63 @@ moev_status moev_run_init(moev_run *run, void *workspace)
     return MOEV_OK;
 }
 
-/* Before the first block of a task. False if the task must not run. */
-static bool start_task(const moev_run *run, const moev_task *task, uint32_t hart)
+uint32_t moev_most_slices(const moev_task *task, bool by_tokens)
+{
+    uint64_t most = 1;
+    if (by_tokens && task->cut_tokens) {
+        most = ((uint64_t) task->tokens + task->cut_tokens - 1) / task->cut_tokens;
+    } else if (!by_tokens && task->cut_bytes) {
+        most = task->weight_bytes / task->cut_bytes;
+    }
+    return most < 1 ? 1 : most < MOEV_MAX_SLICES ? (uint32_t) most : MOEV_MAX_SLICES;
+}
+
+/* The end of the first `number` slices of `total` bytes or tokens. */
+static size_t slice_end(size_t total, size_t unit, uint32_t number, uint32_t count, bool rounds_up)
+{
+    size_t units = (rounds_up ? total + unit - 1 : total) / unit;
+    return number == count ? total : units * number / count * unit;
+}
+
+/* The slice as one block that is not started yet. */
+static moev_block whole_slice(moev_slice slice)
+{
+    const moev_task *task = slice.task;
+    moev_block block = {
+        .task = task, .slice_bytes = task->weight_bytes, .tokens = task->tokens, .slice = slice};
+    if (slice.count <= 1) {
+        return block;
+    }
+    if (slice.by_tokens) {
+        size_t unit = task->cut_tokens;
+        size_t first = slice_end(task->tokens, unit, slice.number, slice.count, true);
+        size_t end = slice_end(task->tokens, unit, slice.number + 1, slice.count, true);
+        block.first_token = (uint32_t) first;
+        block.tokens = (uint32_t) (end - first);
+    } else {
+        /* Bytes after the last place for a cut go to the last slice. */
+        size_t unit = task->cut_bytes;
+        block.offset = slice_end(task->weight_bytes, unit, slice.number, slice.count, false);
+        block.slice_bytes =
+            slice_end(task->weight_bytes, unit, slice.number + 1, slice.count, false) -
+            block.offset;
+    }
+    return block;
+}
+
+/* Before the first block of a slice. False if it must not run. */
+static bool start_slice(const moev_run *run, const moev_slice *slice, uint32_t hart)
 {
     struct moev_run_state *s = run->state;
+    const moev_task *task = slice->task;
     /* Tasks that the rules handed out themselves need no check. */
     if (run->schedule->next_task && s->rules && !moev_rules_allow(run, s->rules, task, hart)) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
     }
-    if (atomic_exchange_explicit(&s->started[task - run->tasks], 1, memory_order_relaxed)) {
+    uint32_t cut = slice->count << 16 | (uint32_t) slice->by_tokens << 31;
+    uint32_t started = atomic_fetch_or_explicit(&s->started[task - run->tasks],
+                                                cut | 1u << slice->number, memory_order_relaxed);
+    if (started && (started >> 16 != cut >> 16 || (started >> slice->number & 1))) {
         atomic_store_explicit(&s->broken_rules, 1, memory_order_relaxed);
         return false;
     }
@@ -295,55 +350,105 @@ static bool start_task(const moev_run *run, const moev_task *task, uint32_t hart
 }
 
 /* After its last block. */
-static void end_task(const moev_run *run, const moev_task *task)
+static void end_slice(const moev_run *run, const moev_slice *slice)
 {
+    const moev_task *task = slice->task;
     if (task->stage == MOEV_GATE_UP) {
-        atomic_fetch_sub_explicit(&run->state->unfinished[task->expert], 1, memory_order_release);
+        /* These parts of WHOLE add up to it for every number of slices. */
+        uint32_t part =
+            WHOLE * (slice->number + 1) / slice->count - WHOLE * slice->number / slice->count;
+        atomic_fetch_sub_explicit(&run->state->unfinished[task->expert], part,
+                                  memory_order_release);
     }
 }
 
-/* Where a hart starts in the weights of a task. */
-static size_t start_offset(const moev_run *run, const moev_task *task, uint32_t hart)
+uint32_t moev_sums_lock(const moev_run *run, const moev_block *block)
 {
-    size_t cuts = task->cut_bytes ? task->weight_bytes / task->cut_bytes : 0;
+    atomic_uint *summed = &run->state->summed[block->task - run->tasks];
+    uint32_t count = atomic_load_explicit(summed, memory_order_relaxed);
+    /* Acquire pairs with the release below: this hart sees the sums so far. */
+    while ((count & LOCKED) ||
+           !atomic_compare_exchange_weak_explicit(summed, &count, count | LOCKED,
+                                                  memory_order_acquire, memory_order_relaxed)) {
+        count = atomic_load_explicit(summed, memory_order_relaxed);
+    }
+    return count;
+}
+
+void moev_sums_unlock(const moev_run *run, const moev_block *block)
+{
+    atomic_uint *summed = &run->state->summed[block->task - run->tasks];
+    uint32_t count = atomic_load_explicit(summed, memory_order_relaxed);
+    atomic_store_explicit(summed, (count & ~(uint32_t) LOCKED) + 1, memory_order_release);
+}
+
+/* Where a hart starts in the weights of a slice, from the start of the slice. */
+static size_t start_offset(const moev_run *run, const moev_block *slice, uint32_t hart)
+{
+    const size_t unit = slice->task->cut_bytes;
+    size_t cuts = unit ? slice->slice_bytes / unit : 0;
     const moev_schedule *schedule = run->schedule;
     size_t start_apart =
         schedule->rules ? schedule->rules->harts[hart].start_apart : schedule->start_apart;
-    size_t apart = cuts ? start_apart % task->weight_bytes : 0;
-    return cuts ? hart * apart / task->cut_bytes % cuts * task->cut_bytes : 0;
+    size_t apart = cuts ? start_apart % slice->slice_bytes : 0;
+    return cuts ? hart * apart / unit % cuts * unit : 0;
 }
 
-/* Moves on to the next block, and claims a task if the last one has no blocks
- * left. False if there are no tasks left either. */
-static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
+/* The next task or slice from the schedule. False if there are none left. */
+static bool next_slice(const moev_run *run, uint32_t hart, moev_slice *slice)
 {
     const moev_schedule *schedule = run->schedule;
-    const moev_task *task = block->task;
-    size_t done = 0;
-    if (task && !moev_block_is_last(block)) {
-        done = block->done + block->bytes;
-    } else {
-        moev_next_task_fn next = schedule->next_task ? schedule->next_task
-                                 : schedule->rules   ? moev_next_by_rules
-                                                     : moev_next_shared;
-        task = next(run, schedule->state, hart);
-        if (!task) {
+    moev_next_task_fn next = schedule->next_task ? schedule->next_task
+                             : schedule->rules   ? moev_next_by_rules
+                                                 : moev_next_shared;
+    for (;;) {
+        *slice = next(run, schedule->state, hart);
+        if (!slice->task) {
             return false;
         }
+        slice->count = slice->count ? slice->count : 1;
+        slice->by_tokens = slice->by_tokens && slice->count > 1;
+        if (slice->number < slice->count &&
+            slice->count <= moev_most_slices(slice->task, slice->by_tokens)) {
+            return true;
+        }
+        /* next_task made a slice that can't exist. */
+        atomic_store_explicit(&run->state->broken_rules, 1, memory_order_relaxed);
+    }
+}
+
+/* Moves on to the next block, and claims a slice if the last one has no blocks
+ * left. False if there are no slices left either. */
+static bool next_block(const moev_run *run, uint32_t hart, moev_block *block)
+{
+    moev_block slice;
+    size_t done = 0;
+    if (block->task && !moev_block_is_last(block)) {
+        slice = whole_slice(block->slice);
+        done = block->done + block->bytes;
+    } else {
+        moev_slice next;
+        if (!next_slice(run, hart, &next)) {
+            return false;
+        }
+        slice = whole_slice(next);
     }
     /* From the start to the end of the weights, then the part before the start. */
-    size_t start = start_offset(run, task, hart);
-    size_t end = task->weight_bytes;
+    size_t start = start_offset(run, &slice, hart);
+    size_t end = slice.slice_bytes;
     size_t offset = start + done;
     if (offset >= end) {
         offset -= end;
         end = start;
     }
-    size_t size = block_size(task, end - offset, block_limit(run, hart));
+    size_t size = block_size(slice.task, end - offset, block_limit(run, hart));
     if (size == 0) {
         size = end - offset; /* next_task gave the task to a hart that it does not fit on */
     }
-    *block = (moev_block){.task = task, .offset = offset, .bytes = size, .done = done};
+    *block = slice;
+    block->offset += offset;
+    block->bytes = size;
+    block->done = done;
     return true;
 }
 
@@ -358,7 +463,7 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
     uint32_t first = 0;
     uint32_t count = 0;
     bool more = true;
-    bool runs = false; /* the task that the hart is working on */
+    bool runs = false; /* the slice that the hart is working on */
 
     /* Looks only once whether the hart is recorded. The weights push most other data out
      * of the caches, so looking again would cost about 1% of the time. */
@@ -385,10 +490,11 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
 
         const moev_block *block = &blocks[first];
         if (block->done == 0) {
-            runs = start_task(run, block->task, hart);
+            runs = start_slice(run, &block->slice, hart);
             if (runs) {
                 MOEV_TRACE_BEGIN(traced, TASK, (uint64_t) (block->task - run->tasks),
-                                 block->task->expert, block->task->stage, block->task->tokens);
+                                 block->task->expert, block->task->stage, block->tokens,
+                                 block->slice.number, block->slice.count);
             }
         }
         if (runs) {
@@ -397,7 +503,7 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
             MOEV_TRACE_END(traced, BLOCK);
             if (moev_block_is_last(block)) {
                 MOEV_TRACE_END(traced, TASK); /* before down tasks can start */
-                end_task(run, block->task);
+                end_slice(run, &block->slice);
             }
         }
         first = (first + 1) % (MOEV_MAX_BLOCKS_AHEAD + 1);
@@ -413,7 +519,9 @@ moev_status moev_run_finish(const moev_run *run)
         return MOEV_ERR_TASKS;
     }
     for (uint32_t i = 0; i < run->num_tasks; i++) {
-        if (!atomic_load_explicit(&s->started[i], memory_order_relaxed)) {
+        uint32_t started = atomic_load_explicit(&s->started[i], memory_order_relaxed);
+        uint32_t count = started >> 16 & 0x7fff;
+        if (count == 0 || (started & UINT16_MAX) != (1u << count) - 1) {
             return MOEV_ERR_TASKS;
         }
     }

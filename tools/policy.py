@@ -25,6 +25,7 @@ import yaml
 SPEED_OF_VLEN = {256: 479, 1024: 1128}
 # Bytes per second of one channel, from the data sheet.
 BANDWIDTH = {"DDR4_2400": 19.2e9, "DDR5_6400": 25.6e9, "LPDDR5_6400": 12.8e9}
+MAX_PARTS = 16  # MOEV_MAX_SLICES
 START_APART = 10368  # bytes, as in the built-in schedule (ADR 0019)
 
 MATRICES = ["GATE", "UP", "DOWN", "Q", "K", "V", "O", "OUTPUT"]  # in the order of moev_kind
@@ -50,6 +51,7 @@ TEST = {
 Core = namedtuple("Core", "id name vlen cluster memory scratchpad speed")
 Condition = namedtuple("Condition", "fact compare value")
 Model = namedtuple("Model", "layers experts chosen")
+Cut = namedtuple("Cut", "parts share by_tokens")  # parts 0: until this share. Both 0: no cuts
 Table = namedtuple("Table", "work conditions barred")  # one moev_list. barred: ids of cores
 Limit = namedtuple("Limit", "cores kinds conditions")  # one moev_only
 RESERVED = """auto break case char const continue default do double else enum extern float for goto if
@@ -243,13 +245,14 @@ def read_policy(path):
 
 SECTIONS = ["cut", "groups", "classes", "filter", "prefer", "take"]
 FACTS = ["part", "kind", "load", "tokens", "batch_tokens", "expert", "layer", "limited_by"]
-WORDS = {*SECTIONS, *FACTS, *KINDS, *PARTS, *FUTURE_PARTS, *LEVELS, *ORDERS, "share_left", "and"}
+WORDS = {*SECTIONS, *FACTS, *KINDS, *PARTS, *FUTURE_PARTS, *LEVELS, *ORDERS, "share_left", "and", "depth"}
 
 
 # ---- From words to tables ---------------------------------------------------------------------
 
 
 KIND_NUMBERS = range(10)  # MATRICES, then HEADS and SHARES
+DEFAULT_CUT = {"until": "share_left <= 1/2"}
 DEFAULT_TAKE = {"order": "mixed", "lists": "system", "divide": "work", "help": "nearest_first"}
 
 
@@ -265,7 +268,7 @@ class Plan:
         classes = names_of(policy.get("classes"), "classes") or {"all": {}}
         self.classes = {name: c or {} for name, c in classes.items()}
         self.groups = self.find_groups(given or {})
-        self.check_cuts()
+        self.cuts = self.find_cuts()
         self.rules = {name: self.take_rule(name) for name in self.classes}
         divided = [rule for rule in self.rules.values() if self.is_divided(rule)]
         ways = {rule["divide"] for rule in divided}
@@ -297,7 +300,7 @@ class Plan:
         for t in self.lists:
             rule = self.rules[t.work]
             divide = rule["divide"] if self.is_divided(rule) else None
-            lists.append((t.conditions, rule["order"], divide))
+            lists.append((t.conditions, rule["order"], divide, self.cut_of(t.work)))
         barred = [
             {i for i, (_, task) in enumerate(tasks)
              if task["kind"] not in x.kinds and self.holds(x.conditions, task)}
@@ -316,6 +319,15 @@ class Plan:
                 known[takes, limits] = steps, allowed, other
             cores.append(known[takes, limits])
         return lists, cores
+
+    def cut_of(self, work):
+        """The cut of a class, or none where the runtime makes none."""
+        cut, rule = self.cuts[work], self.rules[work]
+        cores = self.system.cores
+        alone = len({self.place(c, rule["lists"]) for c in cores}) == len(cores)
+        if cut.parts == 1 or (not cut.parts and alone and (rule["help"] == "none" or len(cores) == 1)):
+            return Cut(0, 0, False)
+        return cut
 
     def may_do(self, core, kind):
         """Whether a core may run scores (8) or shares (9), which conditions never cover."""
@@ -354,6 +366,13 @@ class Plan:
                     found.insert(0, f"{part}, rule {i + 1} makes no difference here")
             for text in found:
                 self.note(text)
+        for name, c in self.classes.items():
+            if c.get("cut") and is_useless(lambda policy: policy["classes"][name].pop("cut")):
+                self.note(f"classes.{name}.cut makes no difference here")
+        cut = self.policy.get("cut")
+        if cut and self.read_cut(cut, "cut") != self.read_cut(DEFAULT_CUT, "cut"):
+            if is_useless(lambda policy: policy.pop("cut")):
+                self.note("cut makes no difference here")
         takes = [("take", lambda policy: policy["take"])] if self.policy.get("take") else []
         takes += [
             (f"classes.{name}.take", lambda policy, name=name: policy["classes"][name]["take"])
@@ -533,23 +552,37 @@ class Plan:
 
     # The five parts
 
-    def check_cuts(self):
-        rules = [("cut", self.policy.get("cut") or {"until": "share_left <= 1/2"})]
+    def find_cuts(self):
+        """The cut of each class: its own, or that of the policy."""
+        default = self.policy.get("cut")
+        default = self.read_cut(DEFAULT_CUT if default is None else default, "cut")
+        found = {}
         for name, c in self.classes.items():
             check_words(c, ["when", "cut", "take"], f"classes.{name}")
-            if "cut" in c:
-                rules.append((f"classes.{name}.cut", c["cut"]))
-        for where, rule in rules:
-            if rule == "none":
-                continue
-            check_words(rule, ["until", "parts"], where)
-            if set(rule) == {"until"}:
-                match = re.fullmatch(r"\s*share_left\s*<=\s*([\d./]+)\s*", str(rule["until"]))
-                if not match or number(match[1], where) <= 0:
-                    raise PolicyError(f"{where}: until must be like 'share_left <= 1/2'")
-            elif set(rule) != {"parts"} or not isinstance(rule["parts"], int) or rule["parts"] < 1:
-                raise PolicyError(f"{where}: use one of until and parts, and parts is a number")
-            self.note(f"{where} is not used yet, because the runtime can't cut tasks")
+            where = f"classes.{name}.cut"
+            found[name] = default if c.get("cut") is None else self.read_cut(c["cut"], where)
+        return found
+
+    @staticmethod
+    def read_cut(rule, where):
+        if rule == "none":
+            return Cut(0, 0, False)
+        check_words(rule, ["until", "parts", "by"], where)
+        by = choose(rule.get("by", "depth"), ["depth", "tokens"], f"{where}.by")
+        if ("until" in rule) == ("parts" in rule):
+            raise PolicyError(f"{where}: use one of until and parts")
+        if "parts" in rule:
+            parts = rule["parts"]
+            if not isinstance(parts, int) or not 1 <= parts <= MAX_PARTS:
+                raise PolicyError(f"{where}: parts must be a number from 1 to {MAX_PARTS}")
+            return Cut(int(parts), 0, by == "tokens")
+        match = re.fullmatch(r"\s*share_left\s*<=\s*([\d./]+)\s*", str(rule["until"]))
+        if not match:
+            raise PolicyError(f"{where}: until must be like 'share_left <= 1/2'")
+        share = number(match[1], where)
+        if not 0 < share <= 100 or (share * 100).denominator != 1:
+            raise PolicyError(f"{where}: until needs hundredths above 0 and up to 100, such as 0.33")
+        return Cut(0, share, by == "tokens")
 
     def take_rule(self, name):
         rule = dict(DEFAULT_TAKE)
@@ -796,6 +829,13 @@ class Plan:
                 fields += [f".when = {name}_when{i}", f".num_conditions = {len(t.conditions)}"]
             fields += [f".order = MOEV_ORDER_{ORDERS[rule['order']]}",
                        f".divide = MOEV_DIVIDE_{'EXPERTS' if rule['divide'] == 'experts' else 'WORK'}"]  # fmt: skip
+            cut = self.cuts[t.work]
+            if cut.parts:
+                fields.append(f".slices = {cut.parts}")
+            elif cut.share:
+                fields.append(f".share_left = {cut.share * 100}")
+            if cut.by_tokens:
+                fields.append(".by_tokens = true")
             lists.append(f"    {{{', '.join(fields)}}}, /* {t.work} */")
         out += [f"static const moev_list {name}_lists[] = {{", *lists, "};"]
 
@@ -876,9 +916,23 @@ class Plan:
             for c in conditions
         )  # fmt: skip
 
+    @staticmethod
+    def show_cut(cut):
+        if not cut.parts and not cut.share:
+            return "not cut"
+        by = " by tokens" if cut.by_tokens else ""
+        if cut.parts:
+            return f"cut in {cut.parts}{by}"
+        return f"cut{by} until share_left <= {float(cut.share):g}"
+
     def report(self):
         out = [f"{self.name} on {len(self.system.cores)} cores"]
         out += [f"  group {name}: {self.names(cores)}" for name, cores in self.groups.items()]
+        cuts = [(t.work, self.show_cut(self.cut_of(t.work))) for t in self.lists]
+        if len({cut for _, cut in cuts}) == 1:
+            out.append(f"  tasks are {cuts[0][1]}")
+        else:
+            out += [f"  {work}: tasks are {cut}" for work, cut in dict(cuts).items()]
         groups = {}
         words = [*(k.lower() for k in MATRICES), "scores", "shares"]
         for core in self.system.cores:

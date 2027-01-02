@@ -69,4 +69,4 @@ For a new kind of span, add a line to `MOEV_TRACE_SPANS` in `trace.h`. The tool 
 
 ## Size
 
-An event takes 12 bytes, and 4 more for each value. A block takes 32 bytes, and a task 40. The small model takes about 35 kB for each hart in `forward_check.1n1w`. When the part of a hart is full, its later events are counted but not kept, and the tool says how many. The name of its row in Perfetto says so too.
+An event takes 12 bytes, and 4 more for each value. A block takes 32 bytes, and a task 48. The small model takes about 35 kB for each hart in `forward_check.1n1w`. When the part of a hart is full, its later events are counted but not kept, and the tool says how many. The name of its row in Perfetto says so too.

@@ -137,7 +137,8 @@ moev_status status = moev_run_finish(&run);
 ```
 
 A task whose weights are larger than a block is cut into several. Its blocks run in
-order on one core.
+order on one core. Rules can also cut a task into slices, which run on several cores
+at the same time.
 
 To schedule differently, fill in your own `moev_schedule`. It can set the order of tasks,
 the size of blocks and how many to fetch ahead. For more control, give it rules or a
@@ -167,8 +168,9 @@ static const moev_schedule schedule = {.rules = &rules};
 ```
 
 [schedule.h](include/moev/schedule.h) explains every field, and `tests/test_rules.c` has more examples. See
-[ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change, and
-[ADR 0022](docs/adr/0022-schedule-rules.md) for the rules.
+[ADR 0015](docs/adr/0015-schedule-separate.md) for what a schedule can and can't change,
+[ADR 0022](docs/adr/0022-schedule-rules.md) for the rules, and
+[ADR 0023](docs/adr/0023-slices.md) for slices.
 
 ## Run a layer
 

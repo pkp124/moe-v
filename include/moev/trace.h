@@ -23,27 +23,28 @@ extern "C" {
 /* The kinds of work: name, number of values, names of the values. This is the only
  * list of them, and tools/read_trace.py reads it too. Keep each on one line. */
 #define MOEV_TRACE_SPANS(SPAN)                                                                     \
-    SPAN(PASS, 2, position, tokens)             /* a whole model */                                \
-    SPAN(LAYER, 1, number)                      /* attention and MoE */                            \
-    SPAN(OUTPUT, 1, words)                      /* chooses the next token */                       \
-    SPAN(ADD_NORMALIZE, 2, first, tokens)       /* between the parts of a model */                 \
-    SPAN(ATTENTION, 2, position, tokens)        /* of one layer */                                 \
-    SPAN(MOE, 1, tokens)                        /* of one layer */                                 \
-    SPAN(QUANTIZE, 2, first, tokens)            /* attention: inputs of its matrices */            \
-    SPAN(NORMALIZE, 2, first, tokens)           /* attention: q and k */                           \
-    SPAN(STORE, 2, first, heads)                /* attention: keys and values */                   \
-    SPAN(HEAD, 2, token, number)                /* attention: one head of one token */             \
-    SPAN(ROUTE, 2, first, tokens)               /* MoE: chooses the experts */                     \
-    SPAN(MERGE, 2, first, tokens)               /* MoE: adds the results of the experts */         \
-    SPAN(MULTIPLY_GATE, 2, expert, tokens)      /* MoE: gate times up */                           \
-    SPAN(PREPARE, 1, tokens)                    /* makes a list of tasks */                        \
-    SPAN(RUN, 1, tasks)                         /* works on a list, which has this many tasks */   \
-    SPAN(TASK, 4, index, expert, stage, tokens) /* stage: enum moev_stage */                       \
-    SPAN(BLOCK, 2, offset, bytes)               /* a part of the weights of a task */              \
-    SPAN(FETCH, 1, bytes)                       /* starts to move a later block */                 \
-    SPAN(WAIT_EXPERT, 1, expert)                /* a down task waits for gate and up tasks */      \
-    SPAN(BARRIER, 1, harts)                     /* waits for all harts */                          \
-    SPAN(USER, 1, number)                       /* for programs, to time what they like */
+    SPAN(PASS, 2, position, tokens)        /* a whole model */                                     \
+    SPAN(LAYER, 1, number)                 /* attention and MoE */                                 \
+    SPAN(OUTPUT, 1, words)                 /* chooses the next token */                            \
+    SPAN(ADD_NORMALIZE, 2, first, tokens)  /* between the parts of a model */                      \
+    SPAN(ATTENTION, 2, position, tokens)   /* of one layer */                                      \
+    SPAN(MOE, 1, tokens)                   /* of one layer */                                      \
+    SPAN(QUANTIZE, 2, first, tokens)       /* attention: inputs of its matrices */                 \
+    SPAN(NORMALIZE, 2, first, tokens)      /* attention: q and k */                                \
+    SPAN(STORE, 2, first, heads)           /* attention: keys and values */                        \
+    SPAN(HEAD, 2, token, number)           /* attention: one head of one token */                  \
+    SPAN(ROUTE, 2, first, tokens)          /* MoE: chooses the experts */                          \
+    SPAN(MERGE, 2, first, tokens)          /* MoE: adds the results of the experts */              \
+    SPAN(MULTIPLY_GATE, 2, expert, tokens) /* MoE: gate times up */                                \
+    SPAN(PREPARE, 1, tokens)               /* makes a list of tasks */                             \
+    SPAN(RUN, 1, tasks)                    /* works on a list, which has this many tasks */        \
+    SPAN(TASK, 6, index, expert, stage, tokens, slice, slices) /* stage: enum moev_stage */        \
+    SPAN(BLOCK, 2, offset, bytes)                              /* a part of its weights */         \
+    SPAN(ADD_SUMS, 1, tokens)                                  /* to those of other slices */      \
+    SPAN(FETCH, 1, bytes)                                      /* starts to move a later block */  \
+    SPAN(WAIT_EXPERT, 1, expert) /* a down task waits for gate and up tasks */                     \
+    SPAN(BARRIER, 1, harts)      /* waits for all harts */                                         \
+    SPAN(USER, 1, number)        /* for programs, to time what they like */
 
 /* With more harts than this, moev_trace_start() records none of them. */
 #define MOEV_TRACE_MAX_HARTS 512

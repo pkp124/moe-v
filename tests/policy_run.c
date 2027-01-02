@@ -6,7 +6,8 @@
  *   policy layer batch, and then for each group of equal tasks:
  *   expert kind tokens bytes panels, up to a line with a single -1
  *
- * Output: a line with the status, and one with "hart,task" for each task, in order. */
+ * Output: a line with the status, and one with "hart,task,slices,by_tokens" for each slice, in
+ * order. The last number is 1 if the slices divide the tokens. */
 #include "moev/schedule.h"
 #include "policies.h" /* made by test_policy.py */
 
@@ -46,14 +47,15 @@ static void play(const moev_run *run)
                 hart = h;
             }
         }
-        const moev_task *task = moev_next_by_rules(run, NULL, hart);
-        if (!task) {
+        moev_slice slice = moev_next_by_rules(run, NULL, hart);
+        if (!slice.task) {
             free_at[hart] = -1;
             left--;
             continue;
         }
-        printf("%u,%td ", hart, task - run->tasks);
-        free_at[hart] += (double) task->tokens * (double) task->weight_bytes / harts[hart].speed;
+        printf("%u,%td,%u,%d ", hart, slice.task - run->tasks, slice.count, slice.by_tokens);
+        free_at[hart] += (double) slice.task->tokens * (double) slice.task->weight_bytes /
+                         slice.count / harts[hart].speed;
     }
     free(free_at);
 }
@@ -76,7 +78,9 @@ int main(void)
                                 .stage = kind == MOEV_KIND_DOWN ? MOEV_DOWN : MOEV_GATE_UP,
                                 .kind = (enum moev_kind) kind,
                                 .tokens = tokens,
-                                .weight_bytes = bytes};
+                                .weight_bytes = bytes,
+                                .cut_bytes = 128,
+                                .cut_tokens = 8};
             }
             experts = expert >= experts ? expert + 1 : experts;
         }

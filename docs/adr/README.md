@@ -26,3 +26,4 @@ Each record covers one decision. It gives the context, compares the options that
 | [0020](0020-olmoe-outside-experts.md) | OLMoE outside the experts: int8 matrices, float for the rest | Accepted |
 | [0021](0021-tracing.md) | Record traces in CTF, in a buffer from the linker | Accepted |
 | [0022](0022-schedule-rules.md) | Describe schedules with rules that are applied after routing | Accepted |
+| [0023](0023-slices.md) | Cut a panel between cores by depth, or by tokens if a policy says so | Proposed |

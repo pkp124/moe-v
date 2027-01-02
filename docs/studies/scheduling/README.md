@@ -20,7 +20,8 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `fetch_ahead.c` | Bare-metal program that runs tasks through the runtime, with and without fetching the next one ahead |
 | `block_size.c` | Bare-metal program that runs tasks cut into blocks of several sizes |
 | `start_apart.c` | Bare-metal program that runs tasks with the harts starting apart, or with space between panels |
-| `schedules.c` | Bare-metal program that runs a whole layer of OLMoE's size with one of seven schedules |
+| `schedules.c` | Bare-metal program that runs a whole layer of OLMoE's size with one of seven schedules, or with cut tasks |
+| `cut_costs.py` | Compares recordings of `schedules.c`: how many slices the cores ran, and how long adding sums took |
 | `ideal_time.py` | The best possible times for the runs of `schedules.c` |
 | `dram_speed.c` | Bare-metal program that measures the DRAM bandwidth that all cores reach together |
 | `8n8w.yaml` | The 16-core system |

@@ -101,15 +101,15 @@ static void run_all(const moev_attention *layer, uint32_t capacity, uint32_t ste
 
 /* Every hart gets the same number of tasks. The state is set back to 0 when a
  * hart has no more, because a pass has two lists. */
-static const moev_task *next_equal_split(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_equal_split(const moev_run *run, void *state, uint32_t hart)
 {
     uint32_t *position = &((uint32_t *) state)[hart];
     uint32_t i = (*position)++ * run->num_workers + hart;
     if (i >= run->num_tasks) {
         *position = 0;
-        return NULL;
+        return (moev_slice){0};
     }
-    return run->list[i];
+    return (moev_slice){.task = run->list[i]};
 }
 
 static float expected[ATTENTION_VALUES];
@@ -127,10 +127,19 @@ static void test_same_bits(const moev_attention *layer)
         uint32_t positions[MAX_HARTS] = {0};
         rules_fixture f;
         rules_masks(&f, matrix_harts, 4, true, harts);
+        rules_fixture by_depth;
+        rules_simple(&by_depth, harts);
+        by_depth.lists[0].slices = 5;
+        rules_fixture by_tokens;
+        rules_simple(&by_tokens, harts);
+        by_tokens.lists[0].slices = MOEV_MAX_SLICES;
+        by_tokens.lists[0].by_tokens = true;
         const moev_schedule schedules[] = {
             moev_default_schedule,
             {.order = MOEV_ORDER_LARGEST_FIRST},
             f.schedule,
+            by_depth.schedule,
+            by_tokens.schedule,
             {.blocks_ahead = 1, .next_task = next_equal_split, .state = positions},
             {.block_bytes = 1536, .blocks_ahead = 2, .start_apart = 640},
             {.block_bytes = 2 * MOEV_PANEL_COLS}, /* the smallest blocks there are */
@@ -297,13 +306,12 @@ static void test_out_of_range(const moev_attention *layer)
     check_refused(&large, attention_x, &moev_default_schedule, MOEV_ERR_RANGE, "huge scores");
 }
 
-static const moev_task *next_skips_last(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_skips_last(const moev_run *run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(run, state, hart);
-    return task && task->expert == *(const uint32_t *) state &&
-                   task == run->list[run->num_tasks - 1]
-               ? NULL
-               : task;
+    const moev_task *task = moev_next_shared(run, state, hart).task;
+    bool skips =
+        task && task->expert == *(const uint32_t *) state && task == run->list[run->num_tasks - 1];
+    return (moev_slice){.task = skips ? NULL : task};
 }
 
 static void test_refusals(const moev_attention *layer)

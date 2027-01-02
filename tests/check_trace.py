@@ -59,8 +59,16 @@ def check_list(number, runs, spans_of_harts):
     tasks = [span for spans in children for span in spans if span.name == "task"]
     counts = {run.values["tasks"] for run in runs}
     check(len(counts) == 1, f"{where}: harts see different lists")
-    indexes = sorted(task.values["index"] for task in tasks)
-    check(indexes == list(range(counts.pop())), f"{where}: tasks were left out or repeated")
+    slices = defaultdict(list)
+    for task in tasks:
+        slices[task.values["index"]].append((task.values["slices"], task.values["slice"]))
+    complete = all(
+        sorted(found) == [(found[0][0], i) for i in range(found[0][0])] for found in slices.values()
+    )
+    check(
+        complete and sorted(slices) == list(range(counts.pop())),
+        f"{where}: tasks were left out or repeated",
+    )
 
     gate_up_end = defaultdict(int)
     for task in tasks:
@@ -77,14 +85,15 @@ def check_list(number, runs, spans_of_harts):
 
 
 def check_blocks(spans):
-    blocks_of_task = defaultdict(list)
+    blocks_of_task, first_slices = defaultdict(list), set()
     for span in spans:
         if span.name == "block":
             check(span.parent and span.parent.name == "task", "a block outside a task")
             blocks_of_task[id(span.parent)].append((span.values["offset"], span.values["bytes"]))
+            first_slices |= {id(span.parent)} if span.parent.values["slice"] == 0 else set()
     check(len(blocks_of_task) == sum(span.name == "task" for span in spans), "a task has no blocks")
-    for blocks in blocks_of_task.values():
-        end = 0
+    for task, blocks in blocks_of_task.items():
+        end = 0 if task in first_slices else min(blocks)[0]
         for offset, size in sorted(blocks):
             check(offset == end and size > 0, f"blocks don't cover the weights once: {blocks}")
             end += size

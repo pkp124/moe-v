@@ -2,6 +2,7 @@
 
 #include "kernels/float_ops.h"
 #include "moev/kernel.h"
+#include "sums.h"
 #include "workspace.h"
 
 /* Rows given to a kernel at a time. The most that any kernel takes at once. */
@@ -24,24 +25,27 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     const size_t cols = left < MOEV_PANEL_COLS ? left : MOEV_PANEL_COLS;
 
     if (block->done == 0) {
-        for (size_t i = 0; i < (size_t) p->rows * MOEV_PANEL_COLS; i++) {
+        for (size_t i = 0; i < (size_t) block->tokens * MOEV_PANEL_COLS; i++) {
             sums[i] = 0;
         }
     }
-    for (size_t row = 0; row < p->rows; row += BATCH) {
-        size_t rows = p->rows - row < BATCH ? p->rows - row : BATCH;
-        const int8_t *x = p->x + row * m->weights.depth + block->offset / MOEV_PANEL_COLS;
+    for (size_t row = 0; row < block->tokens; row += BATCH) {
+        size_t rows = block->tokens - row < BATCH ? block->tokens - row : BATCH;
+        const int8_t *x =
+            p->x + (block->first_token + row) * m->weights.depth + block->offset / MOEV_PANEL_COLS;
         /* Blocks fit in L1, so later batches find the weights there. */
         kernel->fn(weights + block->offset, cols, block->bytes / MOEV_PANEL_COLS, x,
                    m->weights.depth, rows, sums + row * MOEV_PANEL_COLS, MOEV_PANEL_COLS,
                    row == 0 ? MOEV_FETCH_FIRST_PASS : MOEV_FETCH_NONE);
     }
-    if (!moev_block_is_last(block)) {
+    float *out = p->products[product].out + block->first_token * m->weights.cols + first_col;
+    if (!moev_block_is_last(block) ||
+        !moev_add_sums(&p->run, block, hart, ops, sums, cols, out, m->weights.cols)) {
         return;
     }
-    for (size_t row = 0; row < p->rows; row++) {
-        ops->scale(sums + row * MOEV_PANEL_COLS, m->scales + first_col, p->x_scales[row], cols,
-                   p->products[product].out + row * m->weights.cols + first_col);
+    for (size_t row = 0; row < block->tokens; row++) {
+        ops->scale(sums + row * MOEV_PANEL_COLS, m->scales + first_col,
+                   p->x_scales[block->first_token + row], cols, out + row * m->weights.cols);
     }
 }
 
@@ -78,6 +82,7 @@ moev_status moev_products_init(moev_products *p, void *workspace)
                 .tokens = p->rows,
                 .weight_bytes = bytes,
                 .cut_bytes = 2 * MOEV_PANEL_COLS, /* kernels take inputs in pairs */
+                .cut_tokens = BATCH,
                 .weights = weights->data + panel * bytes,
             };
         }

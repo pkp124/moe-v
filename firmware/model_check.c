@@ -20,11 +20,11 @@ static void wait_for_all(void *context)
 }
 
 /* The shared list. Counts how many tasks each hart takes. */
-static const moev_task *next_counted(const moev_run *moe_run, void *state, uint32_t hart)
+static moev_slice next_counted(const moev_run *moe_run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(moe_run, NULL, hart);
-    ((uint32_t *) state)[hart] += task != NULL;
-    return task;
+    moev_slice slice = moev_next_shared(moe_run, NULL, hart);
+    ((uint32_t *) state)[hart] += slice.task != NULL;
+    return slice;
 }
 
 /* With small blocks, every task is cut into 3 or more, and one is fetched ahead. */

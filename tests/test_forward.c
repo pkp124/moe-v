@@ -212,10 +212,11 @@ static void check_refused(const moev_model *model, moev_model_pass bad, moev_sta
 }
 
 /* Leaves out the last task of the output matrix. */
-static const moev_task *next_skips_output(const moev_run *list, void *state, uint32_t hart)
+static moev_slice next_skips_output(const moev_run *list, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(list, state, hart);
-    return task && task->expert == 4 && task == list->list[list->num_tasks - 1] ? NULL : task;
+    const moev_task *task = moev_next_shared(list, state, hart).task;
+    bool skips = task && task->expert == 4 && task == list->list[list->num_tasks - 1];
+    return (moev_slice){.task = skips ? NULL : task};
 }
 
 static void test_refusals(const moev_model *model)

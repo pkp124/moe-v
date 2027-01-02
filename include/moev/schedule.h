@@ -20,6 +20,7 @@ extern "C" {
 #endif
 
 #define MOEV_MAX_BLOCKS_AHEAD 7
+#define MOEV_MAX_SLICES 16 /* of one task */
 #define MOEV_WORKSPACE_ALIGN 64
 
 /* Down tasks wait for all gate and up tasks of the same expert. */
@@ -48,23 +49,47 @@ typedef struct {
     enum moev_kind kind;
     uint32_t tokens;
     size_t weight_bytes;
-    size_t cut_bytes; /* a cut can be made after every multiple of this. 0: nowhere */
+    size_t cut_bytes;    /* a cut can be made after every multiple of this. 0: nowhere */
+    uint32_t cut_tokens; /* the same, for a cut between tokens */
     const void *weights;
     const void *args; /* for the function that runs the task */
 } moev_task;
 
-/* A part of the weights of a task. */
+/* A task, or one of the equal parts that it was cut into, which can run on different
+ * harts at the same time (ADR 0023). */
 typedef struct {
     const moev_task *task;
-    size_t offset; /* in bytes, from the start of the weights */
+    uint32_t number; /* below count */
+    uint32_t count;  /* slices of the task. 0 and 1: it is not cut */
+    bool by_tokens;  /* slices have all weights and some tokens, instead of the reverse */
+} moev_slice;
+
+/* How many slices a task can have at most. */
+uint32_t moev_most_slices(const moev_task *task, bool by_tokens);
+
+/* A part of the weights of a slice, with all its tokens. */
+typedef struct {
+    const moev_task *task;
+    size_t offset; /* in bytes, from the start of the weights of the task */
     size_t bytes;
-    size_t done; /* bytes in earlier blocks of the task: 0 for its first block */
+    size_t done; /* bytes in earlier blocks of the slice: 0 for its first block */
+    size_t slice_bytes;
+    uint32_t first_token;
+    uint32_t tokens;
+    moev_slice slice;
 } moev_block;
 
-/* Whether the task is finished after this block. */
+/* Whether the slice is finished after this block. */
 static inline bool moev_block_is_last(const moev_block *block)
 {
-    return block->done + block->bytes == block->task->weight_bytes;
+    return block->done + block->bytes == block->slice_bytes;
+}
+
+/* Whether the slice has only some of the weights, so that its sums must be added to
+ * those of the other slices. */
+static inline bool moev_block_needs_sums(const moev_block *block)
+{
+    return block->slice.count > 1 && !block->slice.by_tokens;
 }
 
 /* What the runtime needs to know about a hart. */
@@ -130,12 +155,24 @@ enum moev_divide {
     MOEV_NUM_DIVIDES
 };
 
-/* A task goes to the first list for which all conditions hold. */
+/* By depth, a cut for `share_left` leaves at least this much of the weights to a slice. */
+#define MOEV_SMALLEST_SLICE 8192
+
+/* A task goes to the first list for which all conditions hold.
+ *
+ * Its tasks can be cut. Each one gets the same number of `slices`, or as few slices as
+ * possible so that each is at most `share_left` / 100 of what a hart still has to do on
+ * average. That is the work from this task to the end of its part of the list, for all
+ * harts that start with this part. If that is a single hart, and no other hart helps, its
+ * tasks stay whole. */
 typedef struct {
     const moev_condition *when;
     uint32_t num_conditions; /* 0 for the last list, and only for that one */
     enum moev_order order;
     enum moev_divide divide;
+    uint32_t slices;     /* at most MOEV_MAX_SLICES. 0: see share_left */
+    uint32_t share_left; /* 0: tasks are not cut */
+    bool by_tokens;      /* as in moev_slice */
 } moev_list;
 
 /* A hart takes from one part of a list. Harts with the same part number share that
@@ -189,12 +226,13 @@ typedef struct {
     uint32_t num_harts; /* exactly the workers of the run */
 } moev_rules;
 
-/* Hands out the next task for `hart`, or NULL when there are none left.
+/* Hands out the next task for `hart`, or a slice without a task when there are none left.
+ * A return value of {.task = t} is the whole task t.
  *
  * Harts call it at the same time. It must hand out every task in run->tasks
- * exactly once, only to harts that may run it, and give each hart all its gate
- * and up tasks before any down task. Otherwise the run can hang. */
-typedef const moev_task *(*moev_next_task_fn)(const moev_run *run, void *state, uint32_t hart);
+ * exactly once, or every slice of it, only to harts that may run it, and give each hart
+ * all its gate and up tasks before any down task. Otherwise the run can hang. */
+typedef moev_slice (*moev_next_task_fn)(const moev_run *run, void *state, uint32_t hart);
 
 /* {0} is a valid schedule: tasks in mixed order that any hart may run, and
  * nothing fetched ahead. */
@@ -225,11 +263,11 @@ extern const moev_schedule moev_default_schedule;
 
 /* The built-in next_task: one shared list. Each hart takes the first task that
  * is left. It knows nothing about rules. */
-const moev_task *moev_next_shared(const moev_run *run, void *state, uint32_t hart);
+moev_slice moev_next_shared(const moev_run *run, void *state, uint32_t hart);
 
 /* The next task that the rules of the schedule have for a hart. Only for schedules with
  * rules. */
-const moev_task *moev_next_by_rules(const moev_run *run, void *state, uint32_t hart);
+moev_slice moev_next_by_rules(const moev_run *run, void *state, uint32_t hart);
 
 /* Whether the schedule is complete, for so many workers. moev_run_init() checks
  * this too. The functions below need a schedule that passed. */
@@ -259,8 +297,8 @@ struct moev_run {
     const moev_worker *workers; /* indexed by hart */
     uint32_t num_workers;
 
-    /* Runs one block. The blocks of a task run one after another on the same
-     * hart, and cover all its weights once. The first is not always at offset 0. */
+    /* Runs one block. The blocks of a slice run one after another on the same
+     * hart, and cover all its weights once. The first is not always at the start. */
     void (*run_block)(const moev_block *block, uint32_t hart, void *context);
     void *context;
 
@@ -276,6 +314,13 @@ size_t moev_run_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint32
 /* Checks the schedule and puts the tasks in order. If it does not return
  * MOEV_OK, the run must not be started. */
 moev_status moev_run_init(moev_run *run, void *workspace);
+
+/* For run_block, after the last block of a slice for which moev_block_needs_sums().
+ * Between these two calls, no other hart works on the sums of the same task. The first
+ * returns how many slices have added theirs. If all others have, this hart finishes the
+ * task, and need not call the second. */
+uint32_t moev_sums_lock(const moev_run *run, const moev_block *block);
+void moev_sums_unlock(const moev_run *run, const moev_block *block);
 
 /* Runs tasks on the calling hart until none are left. */
 void moev_run_worker(const moev_run *run, uint32_t hart);

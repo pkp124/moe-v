@@ -15,12 +15,22 @@ enum {
     SAME_WORK,
     PLANNED,
     OWN_THEN_HELP,
-    TWO_ENDS
+    TWO_ENDS,
+    ONE_LIST_CUT, /* by the rules of the runtime, with the next three settings */
 };
 
 /* The settings. */
 #ifndef SCHEDULE
 #define SCHEDULE SHARED_MIXED
+#endif
+#ifndef SLICES /* of every task. 0: see SHARE_LEFT */
+#define SLICES 0
+#endif
+#ifndef SHARE_LEFT /* in hundredths. 0: tasks are not cut */
+#define SHARE_LEFT 0
+#endif
+#ifndef BY_TOKENS
+#define BY_TOKENS 0
 #endif
 #ifndef TOKENS
 #define TOKENS 128
@@ -202,11 +212,11 @@ static const moev_task *next_from_lists(uint32_t hart)
     return NULL;
 }
 
-static const moev_task *next_task(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_task(const moev_run *run, void *state, uint32_t hart)
 {
     hart_data *h = &harts[hart];
     if (h->calls == 0) {
-        if (SCHEDULE >= SAME_EXPERTS) {
+        if (SCHEDULE >= SAME_EXPERTS && SCHEDULE != ONE_LIST_CUT) {
             if (hart == 0) {
                 uint64_t start = read_cycles();
                 plan(run);
@@ -219,12 +229,19 @@ static const moev_task *next_task(const moev_run *run, void *state, uint32_t har
         h->starts = read_cycles();
     }
     uint64_t start = read_cycles();
-    const moev_task *task = SCHEDULE < SAME_EXPERTS ? moev_next_shared(run, state, hart)
-                            : SCHEDULE == TWO_ENDS  ? next_from_two_ends(hart)
-                                                    : next_from_lists(hart);
+    moev_slice slice = {0};
+    if (SCHEDULE == ONE_LIST_CUT) {
+        slice = moev_next_by_rules(run, state, hart);
+        h->taking += read_cycles() - start;
+        h->calls++;
+        return slice;
+    }
+    slice.task = SCHEDULE < SAME_EXPERTS ? moev_next_shared(run, state, hart).task
+                 : SCHEDULE == TWO_ENDS  ? next_from_two_ends(hart)
+                                         : next_from_lists(hart);
     h->taking += read_cycles() - start;
     h->calls++;
-    return task;
+    return slice;
 }
 
 static uint64_t seed = SEED;
@@ -305,6 +322,19 @@ static void prepare(void)
     schedule = moev_default_schedule;
     schedule.order = SCHEDULE == SHARED_MIXED ? MOEV_ORDER_MIXED : MOEV_ORDER_LARGEST_FIRST;
     schedule.next_task = next_task;
+    if (SCHEDULE == ONE_LIST_CUT) {
+        static const moev_list list = {
+            .slices = SLICES, .share_left = SHARE_LEFT, .by_tokens = BY_TOKENS};
+        static const moev_take take = {.list = 0};
+        static moev_hart_rules rules_of_harts[HARTS];
+        static const moev_rules rules = {
+            .lists = &list, .num_lists = 1, .harts = rules_of_harts, .num_harts = HARTS};
+        for (uint32_t h = 0; h < HARTS; h++) {
+            rules_of_harts[h] = (moev_hart_rules){
+                .takes = &take, .num_takes = 1, .start_apart = moev_default_schedule.start_apart};
+        }
+        schedule.rules = &rules;
+    }
     layer = (moev_moe){.width = WIDTH,
                        .hidden = HIDDEN,
                        .num_experts = EXPERTS,
@@ -333,7 +363,7 @@ static void report(uint64_t start)
 {
     static const char *const names[] = {
         "shared, mixed", "shared, largest first", "same experts", "same work",
-        "planned",       "own list, then help",   "two ends"};
+        "planned",       "own list, then help",   "two ends",     "one list, cut"};
     const hart_data *h = harts;
     uint64_t first = UINT64_MAX;
     uint64_t last = 0;

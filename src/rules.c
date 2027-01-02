@@ -7,6 +7,9 @@
  *
  *   bin > part > piece (some tasks of one group)
  *
+ * If tasks are cut, the pieces are in the order in which tasks are handed out. Otherwise
+ * they are in sorted order, and mixed order is worked out when a task is taken.
+ *
  * Every part has one counter. A hart adds 1 to take the next task from the front
  * or the back, and then looks up which task that is. */
 #include "rules.h"
@@ -16,6 +19,9 @@
 
 #define NONE UINT32_MAX
 
+/* In hundredths. Keeps the sums in slices_for() below 64 bits. */
+#define MAX_SHARE_LEFT 10000
+
 typedef struct {
     const moev_task *first;
     uint32_t count;
@@ -24,15 +30,16 @@ typedef struct {
 } group;
 
 typedef struct {
-    uint32_t first; /* task */
-    uint32_t end;   /* tasks in this piece and the ones before it */
+    uint32_t first;  /* task */
+    uint32_t slices; /* of each task */
+    uint32_t end;    /* slices in this piece and the ones before it */
 } piece;
 
 typedef struct {
-    /* Tasks taken from the front, and in the upper 32 bits those from the back. */
+    /* Slices taken from the front, and in the upper 32 bits those from the back. */
     alignas(MOEV_WORKSPACE_ALIGN) _Atomic uint64_t taken;
     uint32_t owner; /* part number */
-    uint32_t count; /* of the tasks */
+    uint32_t count; /* of the slices. A task that is not cut is one */
     uint32_t first_piece;
     uint32_t num_pieces;
 } part;
@@ -42,6 +49,7 @@ typedef struct {
     uint32_t list;
     enum moev_stage stage;
     uint32_t num_harts; /* that can take from it */
+    uint32_t helpers;   /* those of them that take from all parts */
     uint32_t first_part;
     uint32_t num_parts;
 } bin;
@@ -59,6 +67,8 @@ typedef struct {
     uint64_t speed;
     uint64_t load;
     uint32_t id;
+    uint32_t harts;
+    uint32_t helpers;
     uint32_t count;
     uint32_t first_link; /* its pieces, as a list */
     uint32_t last_link;
@@ -66,8 +76,10 @@ typedef struct {
 
 typedef struct {
     uint32_t group;
+    uint32_t first; /* task */
     uint32_t count;
     uint32_t next;
+    uint32_t before;
 } link;
 
 struct moev_rules_state {
@@ -140,7 +152,8 @@ static bool are_valid(const moev_condition *when, uint32_t count)
 static bool is_list_valid(const moev_list *list, bool is_last)
 {
     if ((list->num_conditions == 0) != is_last || list->order > MOEV_ORDER_AS_LISTED ||
-        list->divide >= MOEV_NUM_DIVIDES) {
+        list->divide >= MOEV_NUM_DIVIDES || list->slices > MOEV_MAX_SLICES ||
+        list->share_left > MAX_SHARE_LEFT || (list->slices && list->share_left)) {
         return false;
     }
     return are_valid(list->when, list->num_conditions);
@@ -229,6 +242,11 @@ size_t moev_rules_workspace_bytes(uint32_t num_tasks, uint32_t num_experts, uint
 {
     struct moev_rules_state unused;
     return lay_out(&unused, NULL, num_tasks, num_experts, num_workers);
+}
+
+static bool cuts(const moev_list *list)
+{
+    return list->slices > 1 || list->share_left;
 }
 
 static uint64_t work(const moev_task *task)
@@ -439,6 +457,16 @@ static void sort(group *groups, size_t count, const moev_rules *rules)
     }
 }
 
+static bool helps_with(const moev_hart_rules *hart, uint32_t list)
+{
+    for (uint32_t t = 0; t < hart->num_takes; t++) {
+        if (hart->takes[t].list == list && hart->takes[t].help) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool may_take(const bin *b, const moev_hart_rules *hart)
 {
     return (b->limits & hart->only) == hart->only;
@@ -449,23 +477,30 @@ static bool may_take(const bin *b, const moev_hart_rules *hart)
 static uint32_t find_owners(const moev_rules *rules, struct moev_rules_state *s, bin *b)
 {
     for (uint32_t i = 0; i < rules->num_harts; i++) {
-        s->owners[i].speed = 0;
+        s->owners[i] = (owner){.speed = 0};
     }
     b->num_harts = 0;
+    b->helpers = 0;
     for (uint32_t h = 0; h < rules->num_harts; h++) {
         const moev_hart_rules *hart = &rules->harts[h];
         const moev_take *take = find_take(hart, b->list);
         if (may_take(b, hart) && take) {
+            bool helps = helps_with(hart, b->list);
             b->num_harts++;
+            b->helpers += helps;
+            s->owners[take->part].harts++;
+            s->owners[take->part].helpers += helps;
             s->owners[take->part].speed += hart->speed ? hart->speed : 1;
         }
     }
     uint32_t count = 0;
     for (uint32_t i = 0; i < rules->num_harts; i++) {
-        uint64_t speed = s->owners[i].speed;
-        if (speed) {
-            s->owners[count++] =
-                (owner){.speed = speed, .id = i, .first_link = NONE, .last_link = NONE};
+        if (s->owners[i].harts) {
+            owner o = s->owners[i];
+            o.id = i;
+            o.first_link = NONE;
+            o.last_link = NONE;
+            s->owners[count++] = o;
         }
     }
     return count;
@@ -501,7 +536,8 @@ static void give(struct moev_rules_state *s, owner *o, uint32_t group_index, uin
         return;
     }
     uint32_t new = (*num_links)++;
-    s->links[new] = (link){.group = group_index, .count = count, .next = NONE};
+    s->links[new] =
+        (link){.group = group_index, .count = count, .next = NONE, .before = o->last_link};
     if (o->last_link == NONE) {
         o->first_link = new;
     } else {
@@ -534,10 +570,77 @@ static void divide(struct moev_rules_state *s, const moev_list *list, uint32_t f
     }
 }
 
+/* The number of slices for a task, if there is so much work left from this task to the end
+ * of its part, which belongs to so many harts. */
+static uint32_t slices_for(const moev_list *list, const moev_task *task, uint64_t left,
+                           uint32_t harts)
+{
+    uint32_t most = moev_most_slices(task, list->by_tokens);
+    if (list->slices) {
+        return list->slices < most ? list->slices : most;
+    }
+    if (!list->by_tokens && task->weight_bytes / MOEV_SMALLEST_SLICE < most) {
+        most = (uint32_t) (task->weight_bytes / MOEV_SMALLEST_SLICE);
+    }
+    uint64_t mine = work(task);
+    for (; left >> 40; left >>= 1) {
+        mine >>= 1;
+    }
+    uint32_t count = 1;
+    while (count < most && mine * harts * 100 > count * list->share_left * left) {
+        count++;
+    }
+    return count;
+}
+
+static uint32_t add_piece(struct moev_rules_state *s, const part *p, uint32_t *num_pieces,
+                          piece next)
+{
+    if (*num_pieces > p->first_piece && s->pieces[*num_pieces - 1].slices == next.slices) {
+        piece *last = &s->pieces[*num_pieces - 1];
+        uint32_t begin = *num_pieces - 1 > p->first_piece ? last[-1].end : 0;
+        if (last->first + (last->end - begin) / last->slices == next.first) {
+            last->end = next.end;
+            return next.end;
+        }
+    }
+    s->pieces[(*num_pieces)++] = next;
+    return next.end;
+}
+
+/* Stores the tasks of an owner in the order of the list, and cuts them. Returns the number
+ * of slices. */
+static uint32_t cut(const moev_run *run, struct moev_rules_state *s, const moev_list *list,
+                    const bin *b, const owner *o, const part *p, uint32_t *num_pieces)
+{
+    bool is_shared = o->harts > 1 || b->helpers > o->helpers;
+    bool is_mixed = list->order == MOEV_ORDER_MIXED;
+    uint64_t left = o->load;
+    uint32_t end = 0;
+    uint32_t front = o->first_link;
+    uint32_t back = o->last_link;
+    for (uint32_t i = 0; i < o->count; i++) { /* a b c d e becomes a e b d c */
+        uint32_t *from = is_mixed && i % 2 ? &back : &front;
+        link *l = &s->links[*from];
+        l->count--;
+        uint32_t first = from == &front ? l->first++ : l->first + l->count;
+        const moev_task *task = &run->tasks[first];
+        uint32_t slices = list->slices || is_shared ? slices_for(list, task, left, o->harts) : 1;
+        left -= work(task);
+        end = add_piece(s, p, num_pieces,
+                        (piece){.first = first, .slices = slices, .end = end + slices});
+        if (l->count == 0) {
+            *from = from == &front ? l->next : l->before;
+        }
+    }
+    return end;
+}
+
 /* Stores what every owner got as a part of the bin. */
 static void store_parts(const moev_run *run, struct moev_rules_state *s, bin *b,
                         uint32_t num_owners, uint32_t *num_parts, uint32_t *num_pieces)
 {
+    const moev_list *list = &run->schedule->rules->lists[b->list];
     b->first_part = *num_parts;
     for (const owner *o = s->owners; o < s->owners + num_owners; o++) {
         if (o->count == 0) {
@@ -548,14 +651,20 @@ static void store_parts(const moev_run *run, struct moev_rules_state *s, bin *b,
         p->owner = o->id;
         p->count = o->count;
         p->first_piece = *num_pieces;
-        uint32_t end = 0;
         for (uint32_t i = o->first_link; i != NONE; i = s->links[i].next) {
-            const link *l = &s->links[i];
-            const group *g = &s->groups[l->group];
-            end += l->count;
-            s->pieces[(*num_pieces)++] = (piece){
-                .first = (uint32_t) (g->first - run->tasks) + s->given[l->group], .end = end};
+            link *l = &s->links[i];
+            l->first = (uint32_t) (s->groups[l->group].first - run->tasks) + s->given[l->group];
             s->given[l->group] += l->count;
+        }
+        if (cuts(list)) {
+            p->count = cut(run, s, list, b, o, p, num_pieces);
+        } else {
+            uint32_t end = 0;
+            for (uint32_t i = o->first_link; i != NONE; i = s->links[i].next) {
+                const link *l = &s->links[i];
+                end += l->count;
+                s->pieces[(*num_pieces)++] = (piece){.first = l->first, .slices = 1, .end = end};
+            }
         }
         p->num_pieces = *num_pieces - p->first_piece;
     }
@@ -565,6 +674,9 @@ static void store_parts(const moev_run *run, struct moev_rules_state *s, bin *b,
 moev_status moev_rules_init(const moev_run *run, struct moev_rules_state *s)
 {
     const moev_rules *rules = run->schedule->rules;
+    if (run->num_tasks > UINT32_MAX / MOEV_MAX_SLICES) {
+        return MOEV_ERR_SCHEDULE;
+    }
     lay_out(s, (char *) s, run->num_tasks, run->num_experts, run->num_workers);
     for (uint32_t h = 0; h < run->num_workers; h++) {
         s->cursors[h] = (cursor){.stage = MOEV_GATE_UP};
@@ -606,9 +718,9 @@ moev_status moev_rules_init(const moev_run *run, struct moev_rules_state *s)
     return MOEV_OK;
 }
 
-/* Which task has place `i` in a part. */
-static const moev_task *task_at(const moev_run *run, const struct moev_rules_state *s,
-                                const part *p, uint32_t i)
+/* Which slice has place `i` in a part. */
+static moev_slice slice_at(const moev_run *run, const struct moev_rules_state *s, const part *p,
+                           uint32_t i)
 {
     const piece *pieces = s->pieces + p->first_piece;
     uint32_t low = 0;
@@ -621,34 +733,40 @@ static const moev_task *task_at(const moev_run *run, const struct moev_rules_sta
             low = middle + 1;
         }
     }
-    return run->tasks + pieces[low].first + (i - (low ? pieces[low - 1].end : 0));
+    uint32_t place = i - (low ? pieces[low - 1].end : 0);
+    uint32_t count = pieces[low].slices;
+    return (moev_slice){.task = run->tasks + pieces[low].first + place / count,
+                        .number = place % count,
+                        .count = count};
 }
 
-static const moev_task *take(const moev_run *run, struct moev_rules_state *s, part *p,
-                             const moev_list *list, bool from_back)
+static moev_slice take(const moev_run *run, struct moev_rules_state *s, part *p,
+                       const moev_list *list, bool from_back)
 {
     /* The tasks were written before the harts started, so the counter does not
      * have to order any other memory access. */
     uint64_t taken = atomic_load_explicit(&p->taken, memory_order_relaxed);
     if ((taken & UINT32_MAX) + (taken >> 32) >= p->count) {
-        return NULL; /* without writing to a cache line that others read */
+        return (moev_slice){0}; /* without writing to a cache line that others read */
     }
     taken = atomic_fetch_add_explicit(&p->taken, from_back ? 1ull << 32 : 1, memory_order_relaxed);
     uint64_t front = taken & UINT32_MAX;
     uint64_t back = taken >> 32;
     if (front + back >= p->count) {
-        return NULL;
+        return (moev_slice){0};
     }
     uint32_t i = (uint32_t) (from_back ? p->count - 1 - back : front);
-    if (list->order == MOEV_ORDER_MIXED) { /* a b c d e becomes a e b d c */
+    if (list->order == MOEV_ORDER_MIXED && !cuts(list)) { /* a b c d e becomes a e b d c */
         i = i % 2 ? p->count - 1 - i / 2 : i / 2;
     }
-    return task_at(run, s, p, i);
+    moev_slice slice = slice_at(run, s, p, i);
+    slice.by_tokens = list->by_tokens;
+    return slice;
 }
 
 /* The next task from a bin, from the hart's own part first. */
-static const moev_task *take_from_bin(const moev_run *run, struct moev_rules_state *s, const bin *b,
-                                      const moev_take *from, uint32_t hart)
+static moev_slice take_from_bin(const moev_run *run, struct moev_rules_state *s, const bin *b,
+                                const moev_take *from, uint32_t hart)
 {
     const moev_list *list = &run->schedule->rules->lists[b->list];
     part *parts = s->parts + b->first_part;
@@ -668,15 +786,15 @@ static const moev_task *take_from_bin(const moev_run *run, struct moev_rules_sta
     uint32_t most = from->help ? b->num_parts : has_own;
     for (uint32_t *visited = &s->cursors[hart].visited; *visited < most; ++*visited) {
         part *p = &parts[(low + *visited) % b->num_parts];
-        const moev_task *task = take(run, s, p, list, from->from_back);
-        if (task) {
-            return task;
+        moev_slice slice = take(run, s, p, list, from->from_back);
+        if (slice.task) {
+            return slice;
         }
     }
-    return NULL;
+    return (moev_slice){0};
 }
 
-const moev_task *moev_rules_next(const moev_run *run, struct moev_rules_state *s, uint32_t hart)
+moev_slice moev_rules_next(const moev_run *run, struct moev_rules_state *s, uint32_t hart)
 {
     const moev_hart_rules *rules = &run->schedule->rules->harts[hart];
     cursor *c = &s->cursors[hart];
@@ -688,12 +806,12 @@ const moev_task *moev_rules_next(const moev_run *run, struct moev_rules_state *s
                 if (b->list != from->list || b->stage != c->stage || !may_take(b, rules)) {
                     continue;
                 }
-                const moev_task *task = take_from_bin(run, s, b, from, hart);
-                if (task) {
-                    return task;
+                moev_slice slice = take_from_bin(run, s, b, from, hart);
+                if (slice.task) {
+                    return slice;
                 }
             }
         }
     }
-    return NULL;
+    return (moev_slice){0};
 }
