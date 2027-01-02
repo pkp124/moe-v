@@ -11,10 +11,11 @@ typedef enum {
     MOEV_ERR_NO_WORKER,    /* a task, or heads or shares, that no worker may do */
     MOEV_ERR_FAST_MEMORY,  /* blocks_ahead + 1 blocks do not fit in a worker's fast memory */
     MOEV_ERR_BLOCK_SIZE,   /* a task can't be cut into blocks this small */
-    MOEV_ERR_TASKS,        /* next_task skipped or repeated a task, or gave it to the wrong hart */
-    MOEV_ERR_FULL,         /* no room for the keys and values of all tokens */
-    MOEV_ERR_FILE,         /* not a complete weights file that MoeV can read */
-    MOEV_ERR_TOKEN,        /* no token, or one that is not in the vocabulary */
+    MOEV_ERR_TASKS, /* next_task skipped or repeated a task or slice, or gave it to the wrong hart
+                     */
+    MOEV_ERR_FULL,  /* no room for the keys and values of all tokens */
+    MOEV_ERR_FILE,  /* not a complete weights file that MoeV can read */
+    MOEV_ERR_TOKEN, /* no token, or one that is not in the vocabulary */
 } moev_status;
 
 #endif

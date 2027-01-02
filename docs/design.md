@@ -87,6 +87,8 @@ flowchart LR
 
 A limit holds even if the core has nothing else to do. A core that is limited to down tasks also routes no tokens and adds no results. Some work is not covered by limits. Core 0 makes the task lists, and in a whole model it also quantizes the input of the output matrix and finds the best score. The core that finishes an expert's last gate or up task prepares its down tasks. Rules are C tables, checked before every run. [tools/policy.py](policies.md) makes them from a policy file. See [schedule.h](../include/moev/schedule.h) and [ADR 0022](adr/0022-schedule-rules.md).
 
+Rules can also cut a task into slices, so that several cores work on one panel. A slice has some of the weights and all tokens, or all weights and some of the tokens. In the first case, the cores add their sums in the memory of the results, and the last one turns them into results. The built-in schedule doesn't cut tasks. See [ADR 0023](adr/0023-slices.md).
+
 **The same bits everywhere.** The layer gives the same bits for every schedule, VLEN and target:
 
 - The matrices are int8, with one scale for each output, and their sums are exact.

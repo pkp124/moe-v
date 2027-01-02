@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
 
@@ -113,7 +113,15 @@ class Trace:
     def __init__(self, text, run):
         self.layer, self.batch, groups = run
         self.tasks = [(e, k, n, n * b) for e, k, n, b, panels in groups for _ in range(panels)]
-        self.steps = [tuple(map(int, s.split(","))) for s in text.split()]
+        # Every slice of a task is a step. `slices` has (count, by tokens) for each task.
+        steps = [tuple(map(int, s.split(","))) for s in text.split()]
+        self.steps = [(core, task) for core, task, _, _ in steps]
+        self.slices = {}
+        for _, task, count, by_tokens in steps:
+            assert self.slices.setdefault(task, (count, by_tokens)) == (count, by_tokens)
+        # The tasks in the order in which they were started.
+        self.order = [[i for i in self.slices if (self.tasks[i][1] == DOWN) == d]
+                      for d in (False, True)]  # fmt: skip
         tokens = {e: n for e, _, n, _, _ in groups}
         self.average = sum(tokens.values()) / len(tokens)
         self.moe = groups[0][1] == GATE
@@ -128,16 +136,16 @@ class Trace:
 
 
 def mixed_order(t, cores):
-    for stage in t.stages:
-        works = sorted((task[3] for _, task in stage), reverse=True)
+    for stage in t.order:
+        works = sorted((t.tasks[i][3] for i in stage), reverse=True)
         n = len(works)
         wanted = [works[i // 2] if i % 2 == 0 else works[n - 1 - i // 2] for i in range(n)]
-        assert [task[3] for _, task in stage] == wanted
+        assert [t.tasks[i][3] for i in stage] == wanted
 
 
 def largest_first(t, cores):
-    for stage in t.stages:
-        works = [task[3] for _, task in stage]
+    for stage in t.order:
+        works = [t.tasks[i][3] for i in stage]
         assert works == sorted(works, reverse=True)
 
 
@@ -149,6 +157,57 @@ def two_ends(t, cores):
         fast = [task[3] for c, task in stage if c in cores.fast]
         assert slow == sorted(slow) and fast == sorted(fast, reverse=True)
         assert not slow or not fast or max(slow) <= min(fast)
+
+
+def check_slices(t, tasks, cut, cores):
+    """Whether tasks were cut as a policy says. They follow each other in one list, from which
+    so many cores take."""
+    left = sum(t.tasks[i][3] for i in tasks)
+    for i in tasks:
+        _, _, tokens, work = t.tasks[i]
+        rows = work // tokens // 64  # of the weights, in all of them 64 columns
+        by_tokens = cut != "none" and cut.get("by") == "tokens"
+        most = min(16, max(1, -(-tokens // 8) if by_tokens else rows // 2))
+        wanted = 1
+        if cut != "none" and "parts" in cut:
+            wanted = min(cut["parts"], most)
+        elif cut != "none" and cores > 1:
+            most = most if by_tokens else min(most, max(1, rows // 128))  # 8 kB
+            share = Fraction(cut["until"].split("<=")[1].strip())
+            wanted = next((n for n in range(1, most) if Fraction(work, n) <= share * left / cores), most)
+        assert t.slices[i] == (wanted, by_tokens), (t.slices[i], wanted, tasks.index(i))
+        left -= work
+
+
+def mixed_and_cut(t, cores):
+    mixed_order(t, cores)
+    for stage in t.order:
+        check_slices(t, stage, {"until": "share_left <= 1/2"}, len(cores.all))
+
+
+def balanced(t, cores):
+    if len(set(cores.memory)) == 1:
+        mixed_and_cut(t, cores)
+
+
+def parts(number):
+    """`number(t, task)` slices for each task."""
+
+    def check(t, cores):
+        for i, (count, _) in t.slices.items():
+            assert count == number(t, t.tasks[i])
+
+    return check
+
+
+def early_cut(t, cores):
+    mixed_order(t, cores)
+    parts(lambda t, task: 2 if t.layer < 3 else 1)(t, cores)
+
+
+def rest_cut(t, cores):
+    mixed_order(t, cores)
+    parts(lambda t, task: 1 if task[1] in PART_WORDS["expert"] else 4)(t, cores)
 
 
 def planned(speeds):
@@ -178,12 +237,13 @@ def expert_stays(place):
 
 def fast_start_busy(t, cores):
     for stage in t.stages if cores.fast else []:
-        for i, (c, task) in enumerate(stage):
-            left = [t.busy(x) for _, x in stage[i:]]
+        left = set()  # kinds of tasks from here on: busy or not
+        for c, task in reversed(stage):
+            left.add(t.busy(task))
             if c in cores.fast:
-                assert t.busy(task) or not any(left)
+                assert t.busy(task) or True not in left
             else:
-                assert not t.busy(task) or all(left)
+                assert not t.busy(task) or False not in left
 
 
 def busy_stays_on_fast(t, cores):
@@ -235,6 +295,7 @@ def rest_for_memory(t, cores):
 
 def prompt_or_token(t, cores):
     mixed_order(t, cores) if t.batch == 1 else largest_first(t, cores)
+    parts(lambda t, task: 4 if t.batch == 1 else 1)(t, cores)
 
 
 def nothing_more(t, cores):
@@ -249,23 +310,23 @@ def one_runs_down(t, cores):
 
 CHECKS = {
     "attention_cluster": runs_only({Q, K, V, O, OUTPUT}, one_cluster),
-    "balanced": nothing_more,  # see test_takes
+    "balanced": balanced,  # see test_takes too
     "busy_only_on_fast": busy_stays_on_fast,
     "busy_to_fast": fast_start_busy,
     "cluster_per_expert": expert_stays("cluster"),
     "down_only_core": one_runs_down,
-    "early_layers_apart": mixed_order,  # without cuts, both classes are the same
+    "early_layers_apart": early_cut,
     "few_cores_when_memory_limits": rest_for_memory,
     "fixed_by_expert": expert_stays(None),
     "fixed_by_work": planned(True),
     "fixed_equally": planned(False),
-    "guided": mixed_order,  # without cuts, the same as one_list
+    "guided": mixed_and_cut,
     "helper_core": runs_only(set(), first_of_clusters),
     "largest_first": largest_first,
     "near_then_busy": nothing_more,  # see test_takes
     "one_list": mixed_order,
     "prompt_and_token": prompt_or_token,
-    "shared_cut_finer": mixed_order,
+    "shared_cut_finer": rest_cut,
     "two_ends": two_ends,
     "work_stealing": nothing_more,
 }
@@ -298,10 +359,19 @@ def random_when(rnd):
     return " and ".join(term() for _ in range(rnd.choice([1, 1, 2])))
 
 
+def random_cut(rnd):
+    by = {} if rnd.random() < 0.5 else {"by": rnd.choice(["tokens", "depth"])}
+    share = rnd.choice(["1/2", "0.07", "3"])
+    return rnd.choice(["none", {"parts": rnd.randint(1, 16)} | by,
+                       {"until": f"share_left <= {share}"} | by])  # fmt: skip
+
+
 def random_policy(rnd, name):
     groups = {"fast": {"speed": ">= 1.5"}, "slow": {"speed": "< 1.5"},
               "half": {"pick": "1/2", "of": "cluster"}}  # fmt: skip
     classes = {f"c{i}": {"when": random_when(rnd)} for i in range(rnd.randrange(3))} | {"rest": {}}
+    for c in classes.values():
+        c |= {"cut": random_cut(rnd)} if rnd.random() < 0.5 else {}
     filters = []
     for _ in range(rnd.randrange(4)):
         if rnd.random() < 0.3:
@@ -312,7 +382,7 @@ def random_policy(rnd, name):
             filters.append({"cores": rnd.choice(list(groups)), "only": words, **when})
     wishes = [{"work": rnd.choice(list(classes)), "cores": rnd.choice(list(groups))}]
     return {"schema": 1, "name": name, "groups": groups, "classes": classes, "filter": filters,
-            "prefer": wishes[: rnd.randrange(2)], "cut": "none",
+            "prefer": wishes[: rnd.randrange(2)], "cut": random_cut(rnd),
             "take": {"order": "largest_first"}}  # fmt: skip
 
 
@@ -333,7 +403,7 @@ def holds(when, task, t):
     return True
 
 
-def check_random(policy, t, cores):
+def check_random(policy, t, cores, cut_classes):
     groups = {"fast": cores.fast, "slow": cores.slow, "half": half_of_clusters(cores)}
 
     def class_of(task):
@@ -353,12 +423,16 @@ def check_random(policy, t, cores):
 
     names = list(policy["classes"])
     wishes = [w for w in policy["prefer"] if groups[w["cores"]]]
+    who_may = {}
     for stage in t.stages:
-        who, later = {}, set()  # equal tasks count as one
+        who, later, checked = who_may, set(), {}  # equal tasks count as one
         for core, task in reversed(stage):
             if task not in who:
                 who[task] = frozenset(c for c in cores.all if may(c, task)), class_of(task)
             later.add(task)
+            if checked.get((core, task)) == len(later):
+                continue
+            checked[core, task] = len(later)
             harts, name = who[task]
             assert core in harts
             wish = {
@@ -371,6 +445,13 @@ def check_random(policy, t, cores):
                 # among tasks that the same cores may run.
                 assert core not in other_harts or wish[name] <= wish[other_name]
                 assert (harts, name) != (other_harts, other_name) or other[3] <= task[3]
+    for stage in t.order:
+        lists = defaultdict(list)
+        for i in stage:
+            lists[who_may[t.tasks[i]]].append(i)
+        for (harts, name), tasks in lists.items():
+            assert name in cut_classes or all(t.slices[i][0] == 1 for i in tasks), name
+            check_slices(t, tasks, policy["classes"][name].get("cut", policy["cut"]), len(harts))
 
 
 def make_plan(path, system, model="olmoe", given=None):
@@ -397,7 +478,7 @@ def random_plans(count):
 
 def test_runtime(compiler, include, sources):
     assert {p.stem for p in POLICIES} == set(CHECKS)
-    cases, tables, text = [], [], []
+    cases, tables, text, cut_classes = [], [], [], {}
     for path in POLICIES:
         for system in SYSTEMS:
             # Only this policy depends on the model.
@@ -410,6 +491,8 @@ def test_runtime(compiler, include, sources):
                             text.append(f"{len(tables) - 1} {run[0]} {run[1]} {groups} -1")
                             cases.append((path.stem, system, m, run))
     for policy, system, plan in random_plans(100):
+        real = plan.real_cuts(plan.tasks)
+        cut_classes[policy["name"]] = {c for c, cut in real.items() if cut != tool.NO_CUT}
         tables.append(plan.write_c(f"policy{len(tables)}"))
         for tokens, layer in ((1, 0), (64, 7)):
             for run in make_runs("olmoe", tokens, layer):
@@ -433,10 +516,11 @@ def test_runtime(compiler, include, sources):
         where = f"{name} on {system}, {model}, {run[1]} tokens"
         assert status == "0", f"{where}: status {status}"
         trace = Trace(steps, run)
-        assert sorted(t for _, t in trace.steps) == list(range(len(trace.tasks))), where
+        done = Counter(t for _, t in trace.steps)
+        assert done == {i: trace.slices[i][0] for i in range(len(trace.tasks))}, where
         try:
             if isinstance(name, dict):
-                check_random(name, trace, systems[system])
+                check_random(name, trace, systems[system], cut_classes[name["name"]])
             else:
                 CHECKS[name](trace, systems[system])
         except AssertionError:
@@ -482,6 +566,14 @@ BAD = {  # a file, and a part of the message
     START + "take: { from_back: slow }\n": "slow",
     START + "cut: { until: work <= 1/2 }\n": "until",
     START + "cut: { parts: 1/2 }\n": "parts",
+    START + "cut: { parts: 17 }\n": "1 to 16",
+    START + "cut: { parts: 0 }\n": "1 to 16",
+    START + "cut: { parts: 2, until: share_left <= 1 }\n": "one of",
+    START + "cut: { by: tokens }\n": "one of",
+    START + "cut: { parts: 2, by: width }\n": "width",
+    START + "cut: { until: share_left <= 1/3 }\n": "0.33",
+    START + "cut: { until: share_left <= 0 }\n": "above 0",
+    START + "classes: { a: { cut: all } }\n": "classes.a.cut",
     START + "groups: { a: { cores: [0, 1] } }\n": "cores",
     START + "groups: { a: { pick: 4, of: cluster } }\n": "number of cores",
     START + "groups: { a: { pick: 3/2 } }\n": "at most 1",
@@ -603,6 +695,25 @@ def test_notes():
             notes = re.findall("  note: (.*)", result.stdout)
             assert result.returncode == 0 and len(notes) == len(wanted), f"{text}{result}"
             assert all(w in n for w, n in zip(wanted, notes)), f"{text}{notes}"
+        # Cuts that the runtime can't make are not reported as cuts.
+        one = "groups: { one: { pick: 1 } }\nfilter: [{ work: d, only_on: one }]\n"
+        classes = "classes: { d: { when: kind == down, cut: %s }, rest: { cut: none } }\n"
+        for cut, more, is_cut in (
+            ("{ until: share_left <= 0.1 }", "", True),
+            ("{ until: share_left <= 0.1 }", one, False),
+            ("{ until: share_left <= 0.1 }", "take: { lists: core }\n", True),
+            ("{ until: share_left <= 0.1 }", "take: { lists: core, help: none }\n", False),
+            ("{ parts: 4 }", one, True),
+            ("{ parts: 4, by: tokens }", "", True),
+        ):
+            result = try_policy(folder, START + classes % cut + more)
+            assert result.returncode == 0, result
+            assert ("  d: tasks are cut" in result.stdout) == is_cut, f"{cut} {more}{result}"
+            assert ("classes.d.cut makes no difference" in result.stdout) != is_cut, result
+        for tokens in (1, 8, 9):
+            text = f"classes: {{ a: {{ when: batch_tokens == {tokens}, cut: {{ parts: 4, by: tokens }} }}, "
+            result = try_policy(folder, START + "cut: none\n" + text + "rest: {} }\n")
+            assert ("  a: tasks are cut" in result.stdout) == (tokens > 8), result
         result = try_policy(folder, "schema: 1\nuse: balanced\nwith: { size: 1/4 }\n")
         assert result.returncode == 0, result
     # Without `lists: memory`, the wish has nothing to choose from.
@@ -706,6 +817,7 @@ cut: none
   group fast: p1.c0, p1.c1
   group helper: none
   group one: p0.c1
+  tasks are not cut
   p0.c0: rest, then busy
   p0.c1: rest, then busy. Only down
   p1.c0, p1.c1: busy, then rest

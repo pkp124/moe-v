@@ -75,14 +75,14 @@ static moev_status generate(const moev_schedule *schedule, uint32_t harts, uint3
 }
 
 /* Every hart gets the same number of tasks. */
-static const moev_task *next_equal_split(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_equal_split(const moev_run *run, void *state, uint32_t hart)
 {
     uint32_t i = ((uint32_t *) state)[hart]++ * run->num_workers + hart;
     if (i < run->num_tasks) {
-        return run->list[i];
+        return (moev_slice){.task = run->list[i]};
     }
     ((uint32_t *) state)[hart] = 0; /* for the next layer */
-    return NULL;
+    return (moev_slice){0};
 }
 
 static void test_same_bits(const model_result *expected)

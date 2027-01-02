@@ -123,6 +123,17 @@ static void copy(int8_t *out, const int8_t *x, size_t count)
     __builtin_memcpy(out, x, count);
 }
 
+static void add_int32(void *y, const void *x, size_t count)
+{
+    for (size_t i = 0; i < count * sizeof(int32_t); i += sizeof(int32_t)) {
+        int32_t a, b;
+        __builtin_memcpy(&a, (const char *) y + i, sizeof a);
+        __builtin_memcpy(&b, (const char *) x + i, sizeof b);
+        a += b;
+        __builtin_memcpy((char *) y + i, &a, sizeof a);
+    }
+}
+
 const moev_float_ops moev_float_ops_scalar = {
     .name = "float_ops_scalar",
     .all_finite = all_finite,
@@ -136,4 +147,5 @@ const moev_float_ops moev_float_ops_scalar = {
     .quantize = quantize,
     .add_scaled = add_scaled,
     .copy = copy,
+    .add_int32 = add_int32,
 };

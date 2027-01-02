@@ -3,6 +3,7 @@
 #include "kernels/float_ops.h"
 #include "moev/matmul.h"
 #include "moev/trace.h"
+#include "sums.h"
 #include "workspace.h"
 
 #include <stdatomic.h>
@@ -30,9 +31,9 @@ struct moev_moe_state {
     float *scores;        /* the same shape */
     uint32_t *chosen_row; /* the same shape */
 
-    uint32_t *first_row;     /* [expert], and the total at the end */
-    uint32_t *row_token;     /* [row] */
-    atomic_uint *unfinished; /* [expert]: gate and up tasks still to finish */
+    uint32_t *first_row;          /* [expert], and the total at the end */
+    uint32_t *row_token;          /* [row] */
+    _Atomic uint64_t *unfinished; /* [expert]: rows to finish, of all gate and up tasks */
 
     float *gate;          /* [row][hidden], after silu */
     float *up;            /* [row][hidden] */
@@ -71,7 +72,7 @@ static size_t lay_out(struct moev_moe_state *s, char *base, const moev_moe *laye
     s->chosen_row = moev_place(base, &used, rows * sizeof(uint32_t));
     s->first_row = moev_place(base, &used, ((size_t) layer->num_experts + 1) * sizeof(uint32_t));
     s->row_token = moev_place(base, &used, rows * sizeof(uint32_t));
-    s->unfinished = moev_place(base, &used, layer->num_experts * sizeof(atomic_uint));
+    s->unfinished = moev_place(base, &used, layer->num_experts * sizeof *s->unfinished);
     s->gate = moev_place(base, &used, rows * layer->hidden * sizeof(float));
     s->up = moev_place(base, &used, rows * layer->hidden * sizeof(float));
     s->middle = moev_place(base, &used, rows * layer->hidden);
@@ -225,6 +226,7 @@ static uint32_t add_tasks(struct moev_moe_state *s, uint32_t count, uint32_t exp
             .tokens = s->first_row[expert + 1] - s->first_row[expert],
             .weight_bytes = bytes,
             .cut_bytes = 2 * MOEV_PANEL_COLS, /* kernels take inputs in pairs */
+            .cut_tokens = BATCH,
             .weights = m->weights.data + args.panel * bytes,
             .args = &s->args[count],
         };
@@ -246,7 +248,7 @@ static void run_middle(const moev_moe_pass *pass, uint32_t expert)
     }
 }
 
-/* Adds the products of one block to the sums of its task. */
+/* Adds the products of one block to the sums of its slice. */
 static void multiply(const moev_moe_pass *pass, const moev_block *block, size_t cols, uint32_t hart,
                      int32_t *sums)
 {
@@ -258,15 +260,16 @@ static void multiply(const moev_moe_pass *pass, const moev_block *block, size_t 
     const size_t first = block->offset / MOEV_PANEL_COLS; /* input */
     const size_t depth = block->bytes / MOEV_PANEL_COLS;
     int8_t *gathered = s->gathered + hart * BATCH * width;
-    const uint32_t *token = s->row_token + s->first_row[block->task->expert];
+    const size_t first_row = s->first_row[block->task->expert] + block->first_token;
+    const uint32_t *token = s->row_token + first_row;
 
-    for (size_t row = 0; row < block->task->tokens; row += BATCH) {
-        size_t left = block->task->tokens - row;
+    for (size_t row = 0; row < block->tokens; row += BATCH) {
+        size_t left = block->tokens - row;
         size_t count = left < BATCH ? left : BATCH;
         const int8_t *x = gathered;
         size_t stride = depth;
         if (block->task->stage == MOEV_DOWN) {
-            x = s->middle + (s->first_row[block->task->expert] + row) * hidden + first;
+            x = s->middle + (first_row + row) * hidden + first;
             stride = hidden;
         } else {
             for (size_t i = 0; i < count; i++) {
@@ -281,10 +284,12 @@ static void multiply(const moev_moe_pass *pass, const moev_block *block, size_t 
     }
 }
 
-/* Turns the sums of a task into its results. */
-static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols,
-                   const int32_t *sums)
+/* Turns the sums of a slice into results, after its last block. Returns false if other
+ * slices must add their sums first. */
+static bool finish(const moev_moe_pass *pass, const moev_block *block, size_t cols, uint32_t hart,
+                   int32_t *sums)
 {
+    const moev_task *task = block->task;
     const moev_moe *layer = pass->layer;
     const moev_expert *expert = &layer->experts[task->expert];
     struct moev_moe_state *s = pass->state;
@@ -296,8 +301,13 @@ static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols
                                                    : &expert->down;
     float *out = args->matrix == GATE ? s->gate : args->matrix == UP ? s->up : s->down;
 
-    for (size_t i = 0; i < task->tokens; i++) {
-        size_t row = s->first_row[task->expert] + i;
+    const size_t first_row = s->first_row[task->expert] + block->first_token;
+    if (!moev_add_sums(&s->run, block, hart, ops, sums, cols,
+                       out + first_row * m->weights.cols + first_col, m->weights.cols)) {
+        return false;
+    }
+    for (size_t i = 0; i < block->tokens; i++) {
+        size_t row = first_row + i;
         float input_scale =
             args->matrix == DOWN ? s->middle_scales[row] : s->input_scales[s->row_token[row]];
         float *dst = out + row * m->weights.cols + first_col;
@@ -306,6 +316,7 @@ static void finish(const moev_moe_pass *pass, const moev_task *task, size_t cols
             ops->silu(dst, cols);
         }
     }
+    return true;
 }
 
 static void run_block(const moev_block *block, uint32_t hart, void *context)
@@ -320,20 +331,20 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
     int32_t *sums = s->sums + (size_t) hart * pass->tokens * MOEV_PANEL_COLS;
 
     if (block->done == 0) {
-        for (size_t i = 0; i < (size_t) task->tokens * MOEV_PANEL_COLS; i++) {
+        for (size_t i = 0; i < (size_t) block->tokens * MOEV_PANEL_COLS; i++) {
             sums[i] = 0;
         }
     }
     multiply(pass, block, cols, hart, sums);
-    if (!moev_block_is_last(block)) {
+    if (!moev_block_is_last(block) || !finish(pass, block, cols, hart, sums)) {
         return;
     }
-    finish(pass, task, cols, sums);
 
     /* Whoever finishes last sees the results of all the others. Down tasks can't
-     * start before this returns, because this task has not finished yet. */
+     * start before this returns, because this slice has not finished yet. */
     if (task->stage == MOEV_GATE_UP &&
-        atomic_fetch_sub_explicit(&s->unfinished[task->expert], 1, memory_order_acq_rel) == 1) {
+        atomic_fetch_sub_explicit(&s->unfinished[task->expert], block->tokens,
+                                  memory_order_acq_rel) == block->tokens) {
         MOEV_TRACE_BEGIN(hart, MULTIPLY_GATE, task->expert, task->tokens);
         run_middle(pass, task->expert);
         MOEV_TRACE_END(hart, MULTIPLY_GATE);
@@ -375,7 +386,8 @@ static moev_status group(moev_moe_pass *pass)
         uint32_t before = count;
         count = add_tasks(s, count, e, &layer->experts[e].gate, (task_args){.matrix = GATE});
         count = add_tasks(s, count, e, &layer->experts[e].up, (task_args){.matrix = UP});
-        atomic_init(&s->unfinished[e], count - before);
+        atomic_init(&s->unfinished[e],
+                    (uint64_t) (count - before) * (s->first_row[e + 1] - s->first_row[e]));
         count = add_tasks(s, count, e, &layer->experts[e].down, (task_args){.matrix = DOWN});
     }
 

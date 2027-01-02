@@ -49,6 +49,9 @@ typedef struct {
     void (*add_scaled)(float *y, const float *x, float factor, size_t count);
 
     void (*copy)(int8_t *out, const int8_t *x, size_t count);
+
+    /* y[i] += x[i], for int32 that may be kept in the place of floats */
+    void (*add_int32)(void *y, const void *x, size_t count);
 } moev_float_ops;
 
 /* Below this, 127 / largest could overflow, so quantize() returns zeros. */

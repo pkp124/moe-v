@@ -79,10 +79,10 @@ static moev_status forward(const moev_moe *layer, const float *x, uint32_t token
 }
 
 /* Every hart gets the same number of tasks. */
-static const moev_task *next_equal_split(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_equal_split(const moev_run *run, void *state, uint32_t hart)
 {
     uint32_t i = ((uint32_t *) state)[hart]++ * run->num_workers + hart;
-    return i < run->num_tasks ? run->list[i] : NULL;
+    return (moev_slice){.task = i < run->num_tasks ? run->list[i] : NULL};
 }
 
 static void test_same_bits(const fixture_case *c)
@@ -290,10 +290,10 @@ static void test_out_of_range(void)
           "overflow in the results");
 }
 
-static const moev_task *next_skips_last(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_skips_last(const moev_run *run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(run, state, hart);
-    return task == run->list[run->num_tasks - 1] ? NULL : task;
+    const moev_task *task = moev_next_shared(run, state, hart).task;
+    return (moev_slice){.task = task == run->list[run->num_tasks - 1] ? NULL : task};
 }
 
 static void test_refusals(void)

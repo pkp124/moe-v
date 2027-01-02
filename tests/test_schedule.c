@@ -231,10 +231,10 @@ typedef struct {
     uint32_t next[MAX_HARTS];
 } equal_split;
 
-static const moev_task *next_equal_split(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_equal_split(const moev_run *run, void *state, uint32_t hart)
 {
     uint32_t i = ((equal_split *) state)->next[hart]++ * run->num_workers + hart;
-    return i < run->num_tasks ? run->list[i] : NULL;
+    return (moev_slice){.task = i < run->num_tasks ? run->list[i] : NULL};
 }
 
 static void test_custom_next_task(void)
@@ -253,28 +253,28 @@ static void test_custom_next_task(void)
 }
 
 /* Schedules that break the rules of next_task in ways that do not hang. */
-static const moev_task *next_repeats(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_repeats(const moev_run *run, void *state, uint32_t hart)
 {
-    static const moev_task *last;
+    static moev_slice last;
     bool *repeated = state;
-    if (last && !*repeated) {
+    if (last.task && !*repeated) {
         *repeated = true;
         return last;
     }
     return last = moev_next_shared(run, NULL, hart);
 }
 
-static const moev_task *next_skips_last(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_skips_last(const moev_run *run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(run, state, hart);
-    return task == run->list[TASKS - 1] ? NULL : task;
+    const moev_task *task = moev_next_shared(run, state, hart).task;
+    return (moev_slice){.task = task == run->list[TASKS - 1] ? NULL : task};
 }
 
-static const moev_task *next_ignores_harts(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_ignores_harts(const moev_run *run, void *state, uint32_t hart)
 {
     uint32_t *next = state;
     (void) hart;
-    return *next < run->num_tasks ? run->list[(*next)++] : NULL;
+    return (moev_slice){.task = *next < run->num_tasks ? run->list[(*next)++] : NULL};
 }
 
 static void test_broken_next_task(void)
@@ -336,13 +336,13 @@ static uint32_t place_of(const moev_task *task)
     return i;
 }
 
-static const moev_task *next_logged(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_logged(const moev_run *run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(run, state, hart);
-    if (task) {
-        log_event('c', place_of(task));
+    moev_slice slice = moev_next_shared(run, state, hart);
+    if (slice.task) {
+        log_event('c', place_of(slice.task));
     }
-    return task;
+    return slice;
 }
 
 static void fetch_logged(const void *weights, size_t bytes)
@@ -387,13 +387,13 @@ static void test_claims_ahead(void)
 }
 
 /* Writes c for a claimed task, and f<bytes> and r<bytes> for blocks. */
-static const moev_task *next_c(const moev_run *run, void *state, uint32_t hart)
+static moev_slice next_c(const moev_run *run, void *state, uint32_t hart)
 {
-    const moev_task *task = moev_next_shared(run, state, hart);
-    if (task) {
+    moev_slice slice = moev_next_shared(run, state, hart);
+    if (slice.task) {
         strcat(events, "c ");
     }
-    return task;
+    return slice;
 }
 
 static const unsigned char *next_fetched;

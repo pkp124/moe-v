@@ -81,6 +81,10 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
         for (uint32_t c = 0; c < 2; c++) {
             f->conditions[i][c] = random_condition(&state);
         }
+        uint32_t cut = draw(&state, 3);
+        f->lists[i].slices = cut == 1 ? 1 + draw(&state, MOEV_MAX_SLICES) : 0;
+        f->lists[i].share_left = cut == 2 ? 1 + draw(&state, 200) : 0;
+        f->lists[i].by_tokens = draw(&state, 2);
     }
     for (uint32_t i = 0; i < RULES_ONLY; i++) {
         f->only[i] = (moev_only){.kinds = draw(&state, 1u << MOEV_NUM_KINDS),

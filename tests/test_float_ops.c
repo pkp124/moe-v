@@ -228,6 +228,23 @@ static void test_scale_and_copy(size_t n)
     for (size_t i = n; i < sizeof copy; i++) {
         CHECK(copy[i] == 99, "copy of %zu wrote at %zu", n, i);
     }
+
+    int32_t total[MAX + 1]; /* kept in the place of floats */
+    float place[MAX + 1];
+    for (size_t i = 0; i < n; i++) {
+        total[i] = (int32_t) bytes[i] * 1000000;
+    }
+    total[n] = 99;
+    memcpy(place, total, sizeof place);
+    for (size_t i = 0; i < n; i++) {
+        sums[i] /= 2; /* so that no total overflows */
+    }
+    ops->add_int32(place, sums, n);
+    memcpy(total, place, sizeof total);
+    CHECK(total[n] == 99, "adding %zu sums wrote too far", n);
+    for (size_t i = 0; i < n; i++) {
+        CHECK(total[i] == sums[i] + (int32_t) bytes[i] * 1000000, "sum %zu of %zu", i, n);
+    }
 }
 
 static void test_sum_rows(size_t cols, size_t stride, int kind)

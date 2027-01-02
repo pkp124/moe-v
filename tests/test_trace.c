@@ -55,32 +55,33 @@ static void test_full(void)
     CHECK(word64(words, 4) == 64 * 8, "a new part is not empty");
     CHECK(word64(words, 12) == 7 && words[14] == 1 && words[15] == 256, "header");
 
-    /* 256 bytes: 8 tasks with 4 values are 28 bytes each, and 2 ends 12 each. That leaves
-     * 8, where no event fits. */
-    for (uint32_t i = 0; i < 8; i++) {
-        MOEV_TRACE_BEGIN(1, TASK, i, (1ull << 32) + 5, MOEV_DOWN, 9);
+    /* 256 bytes: 6 tasks with 6 values are 36 bytes each, and 3 ends 12 each. That leaves
+     * 4, where no event fits. */
+    for (uint32_t i = 0; i < 6; i++) {
+        MOEV_TRACE_BEGIN(1, TASK, i, (1ull << 32) + 5, MOEV_DOWN, 9, 0, 1);
     }
-    for (uint32_t i = 0; i < 2; i++) {
+    for (uint32_t i = 0; i < 3; i++) {
         MOEV_TRACE_END(1, TASK);
     }
-    CHECK(word64(words, 4) == (64 + 248) * 8, "content %llu",
+    CHECK(word64(words, 4) == (64 + 252) * 8, "content %llu",
           (unsigned long long) word64(words, 4));
     CHECK(word64(words, 10) == 0, "events were lost too early");
-    for (uint32_t i = 0; i < 8; i++) {
-        const uint32_t *event = words + 16 + 7 * i;
+    for (uint32_t i = 0; i < 6; i++) {
+        const uint32_t *event = words + 16 + 9 * i;
         CHECK(word64(event, 0) == (i + 2) * (1ull << 32 | 1), "time of event %u", i);
         CHECK(event[2] == 2 * MOEV_TRACE_TASK, "number");
-        CHECK(event[3] == i && event[4] == 5 && event[5] == 1 && event[6] == 9, "values");
+        CHECK(event[3] == i && event[4] == 5 && event[5] == 1 && event[6] == 9 && event[8] == 1,
+              "values");
     }
-    CHECK(words[16 + 7 * 8 + 2] == 2 * MOEV_TRACE_TASK + 1, "end");
+    CHECK(words[16 + 9 * 6 + 2] == 2 * MOEV_TRACE_TASK + 1, "end");
 
     MOEV_TRACE_END(1, TASK);
     MOEV_TRACE_BEGIN(1, USER, 1);
     CHECK(word64(words, 10) == 2, "%llu lost", (unsigned long long) word64(words, 10));
-    CHECK(word64(words, 4) == (64 + 248) * 8, "content after the end");
-    CHECK(word64(words, 8) == 11 * (1ull << 32 | 1), "last time");
+    CHECK(word64(words, 4) == (64 + 252) * 8, "content after the end");
+    CHECK(word64(words, 8) == 10 * (1ull << 32 | 1), "last time");
     for (size_t i = 0; i < 1000; i++) {
-        bool is_used = i >= PART && i < PART + 64 + 248;
+        bool is_used = i >= PART && i < PART + 64 + 252;
         CHECK(is_used || (unsigned char) moev_trace_begin[i] == 0xa5, "byte %zu changed", i);
     }
 
@@ -102,8 +103,8 @@ static void test_no_gaps(void)
         MOEV_TRACE_END(0, USER);
     }
     CHECK(word64(words, 4) == (64 + 240) * 8 && word64(words, 10) == 0, "20 ends");
-    MOEV_TRACE_BEGIN(0, TASK, 1, 2, 0, 4); /* 28 bytes, where 16 are left */
-    MOEV_TRACE_END(0, TASK);               /* 12 bytes */
+    MOEV_TRACE_BEGIN(0, TASK, 1, 2, 0, 4, 0, 1); /* 36 bytes, where 16 are left */
+    MOEV_TRACE_END(0, TASK);                     /* 12 bytes */
     CHECK(word64(words, 4) == (64 + 240) * 8 && word64(words, 10) == 2, "the end was kept");
 }
 

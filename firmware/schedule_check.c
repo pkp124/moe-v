@@ -37,7 +37,7 @@ static uint32_t task_panels[TASKS];
 static moev_worker workers[MOEV_NUM_HARTS];
 static uint32_t tasks_of_hart[MOEV_NUM_HARTS];
 static uint32_t blocks_of_hart[MOEV_NUM_HARTS];
-static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t workspace[4096];
+static _Alignas(MOEV_WORKSPACE_ALIGN) uint8_t workspace[8192];
 static moev_run run;
 static bool ready;
 
@@ -159,10 +159,10 @@ static void run_block(const moev_block *block, uint32_t hart, void *context)
 }
 
 /* A schedule of its own: every hart gets the same number of tasks. */
-static const moev_task *next_equal_split(const moev_run *r, void *state, uint32_t hart)
+static moev_slice next_equal_split(const moev_run *r, void *state, uint32_t hart)
 {
     uint32_t i = ((uint32_t *) state)[hart]++ * r->num_workers + hart;
-    return i < r->num_tasks ? r->list[i] : NULL;
+    return (moev_slice){.task = i < r->num_tasks ? r->list[i] : NULL};
 }
 
 static bool start(const moev_schedule *schedule)

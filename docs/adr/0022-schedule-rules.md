@@ -1,6 +1,6 @@
 # 0022. Describe schedules with rules that are applied after routing
 
-**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The [design of schedule policies](https://github.com/pkp124/moe-v/issues/16#issuecomment-8293713162) was accepted on 2027-01-02. [tools/policy.py](../policies.md) reads policy files. Split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
+**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The [design of schedule policies](https://github.com/pkp124/moe-v/issues/16#issuecomment-8293713162) was accepted on 2027-01-02. [tools/policy.py](../policies.md) reads policy files. Cores can share a panel ([ADR 0023](0023-slices.md)). Parallel list building is still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
 
 ## Context
 
@@ -60,7 +60,7 @@ Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
 
 | Table | Says |
 | --- | --- |
-| `moev_list` | Which tasks belong to a list, their order, and whether a divided list shares out work or experts |
+| `moev_list` | Which tasks belong to a list, their order, how they are cut, and whether a divided list shares out work or experts |
 | `moev_take` | Which part of which list a core takes from, from which end, and whether it then helps with the other parts |
 | `moev_hart_rules` | What a core takes, in order, its speed, its blocks, and its limit |
 | `moev_only` | A limit to kinds of work, to some experts, or both. It can have conditions, and a core can have several |

@@ -211,7 +211,9 @@ def write_ctf(harts, folder):
 def title(event):
     if event.span == "task":
         stage = STAGES[event.values["stage"]] if event.values["stage"] < len(STAGES) else "?"
-        return f"expert {event.values['expert']} {stage}"
+        count = event.values["slices"]
+        cut = f" {event.values['slice'] + 1}/{count}" if count > 1 else ""
+        return f"expert {event.values['expert']} {stage}{cut}"
     return event.span
 
 
