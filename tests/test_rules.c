@@ -9,6 +9,7 @@
 #include <string.h>
 
 enum { EXPERTS = 8, PANELS = 5, TASKS = EXPERTS * 3 * PANELS, BLOCK = 1536, CUT = 128 };
+enum { MANY_HARTS = 512 };
 enum { BATCH = 12, LAYER = 1 };
 
 static const uint32_t expert_tokens[EXPERTS] = {3, 40, 1, 12, 7, 12, 2, 23};
@@ -16,7 +17,7 @@ static const uint32_t expert_tokens[EXPERTS] = {3, 40, 1, 12, 7, 12, 2, 23};
 static moev_task tasks[TASKS];
 static atomic_uint ran_on[TASKS]; /* hart + 1 */
 static atomic_uint left[EXPERTS]; /* gate and up tasks */
-static moev_worker workers[MOEV_MAX_WORKERS];
+static moev_worker workers[MANY_HARTS];
 static bool yields = true;
 
 static void make_tasks(void)
@@ -31,7 +32,7 @@ static void make_tasks(void)
                                .weight_bytes = kind == MOEV_KIND_DOWN ? BLOCK / 2 : BLOCK,
                                .cut_bytes = CUT};
     }
-    for (uint32_t h = 0; h < MOEV_MAX_WORKERS; h++) {
+    for (uint32_t h = 0; h < MANY_HARTS; h++) {
         workers[h] = (moev_worker){.fast_bytes = 8 * BLOCK, .fetch = moev_fetch_to_cache};
     }
 }
@@ -92,8 +93,8 @@ static void *thread_main(void *p)
 
 static moev_status run_threads(const moev_schedule *schedule, uint32_t harts)
 {
-    static pthread_t threads[MOEV_MAX_WORKERS];
-    static thread_args args[MOEV_MAX_WORKERS];
+    static pthread_t threads[MANY_HARTS];
+    static thread_args args[MANY_HARTS];
     moev_run run = make_run(schedule, harts);
     void *workspace = new_workspace(&run);
     for (uint32_t i = 0; i < TASKS; i++) {
@@ -212,13 +213,14 @@ static void as_rules(rules_fixture *f, int which)
     f->lists[0].order = which == SHARED_LARGEST_FIRST || which == TWO_ENDS
                             ? MOEV_ORDER_LARGEST_FIRST
                             : MOEV_ORDER_MIXED;
-    f->lists[0].per =
-        which >= SAME_EXPERTS && which <= OWN_THEN_HELP ? MOEV_PER_HART : MOEV_PER_RUN;
     f->lists[0].divide = which == SAME_EXPERTS ? MOEV_DIVIDE_EXPERTS : MOEV_DIVIDE_WORK;
-    f->lists[0].help = which == OWN_THEN_HELP;
     for (uint32_t h = 0; h < STUDY_HARTS; h++) {
         f->harts[h].speed = which == SAME_WORK ? 1 : speeds[h];
-        f->takes[h][0].from_back = which == TWO_ENDS && h < 2;
+        f->takes[h][0] = (moev_take){
+            .part = which >= SAME_EXPERTS && which <= OWN_THEN_HELP ? h : 0,
+            .help = which == OWN_THEN_HELP,
+            .from_back = which == TWO_ENDS && h < 2,
+        };
     }
 }
 
@@ -445,37 +447,74 @@ static void test_one_kind(void)
     }
 }
 
-/* Harts of one processor share a part, and don't help the other one. */
-static void test_processors(void)
+/* Two harts share a part, and don't help the other two. */
+static void test_parts(void)
 {
     rules_fixture f;
     rules_simple(&f, 4);
-    f.lists[0].per = MOEV_PER_PROCESSOR;
     f.lists[0].divide = MOEV_DIVIDE_EXPERTS;
-    f.harts[2].processor = f.harts[3].processor = 1;
-    CHECK(run_threads(&f.schedule, 4) == MOEV_OK, "processors");
+    f.takes[2][0].part = f.takes[3][0].part = 1;
+    CHECK(run_threads(&f.schedule, 4) == MOEV_OK, "parts");
     for (uint32_t i = 0; i < TASKS; i++) {
         uint32_t hart = atomic_load(&ran_on[i]) - 1;
         CHECK(hart / 2 == tasks[i].expert % 2, "expert %u on hart %u", tasks[i].expert, hart);
     }
 }
 
+/* Two memories, with the experts dealt out between them. Hart h takes busy tasks and then
+ * others from its own memory, and only then helps, again with busy tasks first. */
+static void test_near_then_busy(void)
+{
+    enum { HARTS = 2, BUSY = 12 };
+    rules_fixture f;
+    rules_simple(&f, HARTS);
+    f.rules.num_lists = 2;
+    f.conditions[0][0] = (moev_condition){MOEV_FACT_TOKENS, MOEV_AT_LEAST, BUSY};
+    f.lists[0].num_conditions = 1;
+    f.lists[0].divide = f.lists[1].divide = MOEV_DIVIDE_EXPERTS;
+    for (uint32_t h = 0; h < HARTS; h++) {
+        for (uint32_t t = 0; t < 4; t++) {
+            f.takes[h][t] = (moev_take){.list = t % 2, .part = h, .help = t >= 2};
+        }
+        f.harts[h].num_takes = 4;
+    }
+    for (uint32_t hart = 0; hart < HARTS; hart++) { /* alone, so it does everything */
+        moev_run run = make_run(&f.schedule, HARTS);
+        void *workspace = new_workspace(&run);
+        CHECK(moev_run_init(&run, workspace) == MOEV_OK, "init");
+        uint32_t before = 0;
+        for (uint32_t i = 0; i < TASKS; i++) {
+            const moev_task *task = moev_next_by_rules(&run, NULL, hart);
+            CHECK(task, "hart %u: task %u", hart, i);
+            bool is_down = task->stage == MOEV_DOWN;
+            bool is_far = task->expert % HARTS != hart;
+            uint32_t place = is_down * 4u + is_far * 2u + (task->tokens < BUSY);
+            CHECK(place >= before, "hart %u: task %u comes too late", hart, i);
+            before = place;
+        }
+        CHECK(!moev_next_by_rules(&run, NULL, hart), "hart %u: too many tasks", hart);
+        free(workspace);
+    }
+    CHECK(run_threads(&f.schedule, HARTS) == MOEV_OK, "near, then busy");
+}
+
 static void test_many_workers(void)
 {
-    static moev_hart_rules harts[MOEV_MAX_WORKERS];
-    moev_take take = {0};
-    moev_list list = {.per = MOEV_PER_PROCESSOR, .help = true};
-    for (uint32_t h = 0; h < MOEV_MAX_WORKERS; h++) {
-        harts[h] = (moev_hart_rules){.takes = &take, .num_takes = 1, .processor = h / 8};
+    static moev_hart_rules harts[MANY_HARTS];
+    static moev_take takes[MANY_HARTS];
+    moev_list list = {.order = MOEV_ORDER_MIXED};
+    for (uint32_t h = 0; h < MANY_HARTS; h++) {
+        harts[h] = (moev_hart_rules){.takes = &takes[h], .num_takes = 1};
     }
-    moev_rules rules = {
-        .lists = &list, .num_lists = 1, .harts = harts, .num_harts = MOEV_MAX_WORKERS};
+    moev_rules rules = {.lists = &list, .num_lists = 1, .harts = harts, .num_harts = MANY_HARTS};
     moev_schedule schedule = {.rules = &rules};
-    for (uint32_t per = 0; per < MOEV_NUM_PERS; per++) {
-        list.per = (enum moev_per) per;
-        CHECK(run_threads(&schedule, MOEV_MAX_WORKERS) == MOEV_OK, "per %u", per);
+    for (uint32_t per = 1; per <= MANY_HARTS; per *= 8) { /* harts for each part */
+        for (uint32_t h = 0; h < MANY_HARTS; h++) {
+            takes[h] = (moev_take){.part = h / per, .help = true};
+        }
+        CHECK(run_threads(&schedule, MANY_HARTS) == MOEV_OK, "per %u", per);
     }
-    CHECK(run_threads(&moev_default_schedule, MOEV_MAX_WORKERS) == MOEV_OK, "built-in");
+    CHECK(run_threads(&moev_default_schedule, MANY_HARTS) == MOEV_OK, "built-in");
 }
 
 static void test_refusals(void)
@@ -495,7 +534,6 @@ static void test_refusals(void)
     REFUSED(f.rules.num_lists = 2, MOEV_ERR_SCHEDULE);         /* the second can't be reached */
     REFUSED(f.lists[0].num_conditions = 1, MOEV_ERR_SCHEDULE); /* a task may have no list */
     REFUSED(f.lists[0].order = (enum moev_order) 3, MOEV_ERR_SCHEDULE);
-    REFUSED(f.lists[0].per = MOEV_NUM_PERS, MOEV_ERR_SCHEDULE);
     REFUSED(f.lists[0].divide = MOEV_NUM_DIVIDES, MOEV_ERR_SCHEDULE);
     REFUSED((f.rules.num_lists = 2, f.lists[0].num_conditions = 1,
              f.conditions[0][0].fact = MOEV_NUM_FACTS),
@@ -507,7 +545,9 @@ static void test_refusals(void)
     REFUSED(f.harts[1].only = RULES_ONLY + 1, MOEV_ERR_SCHEDULE);
     REFUSED(f.rules.num_only = MOEV_MAX_ONLY + 1, MOEV_ERR_SCHEDULE);
     REFUSED(f.only[3].kinds = 1u << MOEV_NUM_KINDS, MOEV_ERR_SCHEDULE);
-    REFUSED(f.harts[1].processor = 2, MOEV_ERR_SCHEDULE);
+    REFUSED(f.takes[1][0].part = 2, MOEV_ERR_SCHEDULE);
+    /* Two different parts of one list. */
+    REFUSED((f.takes[1][1].part = 1, f.harts[1].num_takes = 2), MOEV_ERR_SCHEDULE);
     REFUSED(f.harts[1].speed = 65536, MOEV_ERR_SCHEDULE);
     REFUSED(f.harts[1].blocks_ahead = MOEV_MAX_BLOCKS_AHEAD + 1, MOEV_ERR_SCHEDULE);
     REFUSED(f.harts[1].block_bytes = 8 * BLOCK + 1, MOEV_ERR_FAST_MEMORY);
@@ -536,7 +576,8 @@ int main(void)
     test_limit_elsewhere();
     test_races();
     test_one_kind();
-    test_processors();
+    test_parts();
+    test_near_then_busy();
     test_refusals();
     test_many_workers();
     return EXIT_SUCCESS;

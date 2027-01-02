@@ -75,9 +75,7 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
     for (uint32_t i = 0; i < lists; i++) {
         f->lists[i].num_conditions = i + 1 < lists ? 1 + draw(&state, 2) : 0;
         f->lists[i].order = (enum moev_order) draw(&state, 3);
-        f->lists[i].per = (enum moev_per) draw(&state, MOEV_NUM_PERS);
         f->lists[i].divide = (enum moev_divide) draw(&state, MOEV_NUM_DIVIDES);
-        f->lists[i].help = draw(&state, 2);
         for (uint32_t c = 0; c < 2; c++) {
             f->conditions[i][c] = random_condition(&state);
         }
@@ -90,7 +88,6 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
     uint32_t does_all = draw(&state, harts);
     for (uint32_t h = 0; h < harts; h++) {
         moev_hart_rules *hart = &f->harts[h];
-        hart->processor = draw(&state, harts);
         hart->speed = draw(&state, 5);
         hart->block_bytes = block_bytes[draw(&state, 3)];
         hart->blocks_ahead = draw(&state, 4);
@@ -99,9 +96,16 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
         uint32_t first = draw(&state, lists);
         for (uint32_t i = 0; i < lists; i++) {
             if (h == does_all || draw(&state, 2)) {
-                f->takes[h][hart->num_takes++] =
-                    (moev_take){.list = (first + i) % lists, .from_back = draw(&state, 2)};
+                f->takes[h][hart->num_takes++] = (moev_take){.list = (first + i) % lists,
+                                                             .part = draw(&state, harts),
+                                                             .help = draw(&state, 2),
+                                                             .from_back = draw(&state, 2)};
             }
+        }
+        /* Some harts come back to their lists, to help. */
+        for (uint32_t i = 0, count = hart->num_takes; i < count && draw(&state, 2); i++) {
+            f->takes[h][hart->num_takes] = f->takes[h][i];
+            f->takes[h][hart->num_takes++].help = true;
         }
     }
 }

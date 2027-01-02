@@ -161,8 +161,8 @@ bool moev_task_fits(const moev_run *run, const moev_task *task, uint32_t hart)
 
 moev_status moev_schedule_check(const moev_schedule *schedule, uint32_t num_workers)
 {
-    if (num_workers == 0 || num_workers > MOEV_MAX_WORKERS ||
-        schedule->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD || schedule->order > MOEV_ORDER_AS_LISTED) {
+    if (num_workers == 0 || schedule->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD ||
+        schedule->order > MOEV_ORDER_AS_LISTED) {
         return MOEV_ERR_SCHEDULE;
     }
     return schedule->rules ? moev_rules_check(schedule->rules, num_workers) : MOEV_OK;
@@ -362,7 +362,7 @@ void moev_run_worker(const moev_run *run, uint32_t hart)
 
     /* Looks only once whether the hart is recorded. The weights push most other data out
      * of the caches, so looking again would cost about 1% of the time. */
-    const uint32_t traced = moev_trace_is_on(hart) ? hart : MOEV_MAX_WORKERS;
+    const uint32_t traced = moev_trace_is_on(hart) ? hart : MOEV_TRACE_MAX_HARTS;
     MOEV_TRACE_BEGIN(traced, RUN, run->num_tasks);
 
     for (;;) {

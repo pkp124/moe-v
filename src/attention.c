@@ -111,7 +111,7 @@ static moev_status check(const moev_attention_pass *pass)
     }
     if (layer->width == 0 || layer->width > MOEV_MAX_DEPTH || layer->heads == 0 ||
         layer->width % (2 * (size_t) layer->heads) != 0 ||
-        (uint64_t) pass->tokens * layer->heads > UINT32_MAX - MOEV_MAX_WORKERS) {
+        (uint64_t) pass->tokens * layer->heads > UINT32_MAX - pass->num_workers) {
         return MOEV_ERR_SHAPE;
     }
     for (int i = 0; i < MATRICES; i++) {

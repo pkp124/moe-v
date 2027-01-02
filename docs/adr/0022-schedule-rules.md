@@ -1,6 +1,6 @@
 # 0022. Describe schedules with rules that are applied after routing
 
-**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The file format is still being worked out in [issue 16](https://github.com/pkp124/moe-v/issues/16). Split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
+**Status:** Accepted, 2027-01-01, for the scope. The runtime applies rules. The [design of schedule policies](https://github.com/pkp124/moe-v/issues/16#issuecomment-8293713162) was accepted on 2027-01-02. The tool that reads policy files, split panels and parallel list building are still to come. Builds on [ADR 0015](0015-schedule-separate.md), and replaces its `expert_harts` masks.
 
 ## Context
 
@@ -60,11 +60,14 @@ Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
 
 | Table | Says |
 | --- | --- |
-| `moev_list` | Which tasks belong to a list, their order, and how the list is divided between processors or cores |
-| `moev_hart_rules` | Which lists a core takes from, its speed, its blocks, and its limit |
+| `moev_list` | Which tasks belong to a list, their order, and whether a divided list shares out work or experts |
+| `moev_take` | Which part of which list a core takes from, from which end, and whether it then helps with the other parts |
+| `moev_hart_rules` | What a core takes, in order, its speed, its blocks, and its limit |
 | `moev_only` | A limit to kinds of work, to some experts, or both |
 
 - Tasks are sorted in groups that are equal: one matrix of one expert. Sorting 64 experts means sorting 192 groups instead of 4,096 tasks.
+- Cores that share a part have the same part number. The runtime doesn't know why they share it: a tool can number parts by core, cluster, processor or memory.
+- A core can take from a list twice, first its own part and later those of others. It can then finish all work near it before it helps.
 - Each part of a list has one counter, on its own cache line. A core that only looks whether a part is empty doesn't write to it.
 - All seven schedules that [ADR 0013](0013-scheduling.md) compared can be written as tables.
 - A limit also covers a core's share of routing, normalizing and adding results. Core 0 still makes the task lists and finds the best score of a model, whatever its limit.

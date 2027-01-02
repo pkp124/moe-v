@@ -81,7 +81,7 @@ A schedule can have rules instead of the one shared list. The runtime applies th
 
 ```mermaid
 flowchart LR
-    t["Groups of<br/>equal tasks"] --> l["Lists, by conditions<br/>on tokens, load, kind, ..."] --> p["Parts: one for all cores,<br/>or for each processor or core"] --> w["Each core takes from its<br/>lists, and can help others"]
+    t["Groups of<br/>equal tasks"] --> l["Lists, by conditions<br/>on tokens, load, kind, ..."] --> p["Parts, each shared by<br/>some cores or by all"] --> w["Each core takes from its<br/>own parts, and can help others"]
     o["Limits: kinds of work and<br/>experts for a core"] --> w
 ```
 

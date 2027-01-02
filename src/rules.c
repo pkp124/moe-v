@@ -3,7 +3,7 @@
  * Equal tasks next to each other form a group, and only groups are sorted. A list
  * is stored as one or more bins. All tasks of a bin belong to the same list and
  * stage, and the same harts may run them, so a hart never searches inside a bin.
- * A bin has one part for each processor or hart if its list is divided:
+ * A bin has one part for each part number that its harts use:
  *
  *   bin > part > piece (some tasks of one group)
  *
@@ -31,7 +31,7 @@ typedef struct {
 typedef struct {
     /* Tasks taken from the front, and in the upper 32 bits those from the back. */
     alignas(MOEV_WORKSPACE_ALIGN) _Atomic uint64_t taken;
-    uint32_t owner; /* processor or hart */
+    uint32_t owner; /* part number */
     uint32_t count; /* of the tasks */
     uint32_t first_piece;
     uint32_t num_pieces;
@@ -134,7 +134,7 @@ moev_share moev_share_of(const moev_schedule *schedule, uint32_t num_workers, ui
 static bool is_list_valid(const moev_list *list, bool is_last)
 {
     if ((list->num_conditions == 0) != is_last || list->order > MOEV_ORDER_AS_LISTED ||
-        list->per >= MOEV_NUM_PERS || list->divide >= MOEV_NUM_DIVIDES) {
+        list->divide >= MOEV_NUM_DIVIDES) {
         return false;
     }
     for (uint32_t c = 0; c < list->num_conditions; c++) {
@@ -145,14 +145,27 @@ static bool is_list_valid(const moev_list *list, bool is_last)
     return true;
 }
 
+/* The first time that a hart takes from a list, or NULL if it never does. */
+static const moev_take *find_take(const moev_hart_rules *hart, uint32_t list)
+{
+    for (uint32_t t = 0; t < hart->num_takes; t++) {
+        if (hart->takes[t].list == list) {
+            return &hart->takes[t];
+        }
+    }
+    return NULL;
+}
+
 static bool is_hart_valid(const moev_rules *rules, const moev_hart_rules *hart)
 {
-    if (hart->only > rules->num_only || hart->processor >= rules->num_harts ||
-        hart->speed > UINT16_MAX || hart->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD) {
+    if (hart->only > rules->num_only || hart->speed > UINT16_MAX ||
+        hart->blocks_ahead > MOEV_MAX_BLOCKS_AHEAD) {
         return false;
     }
     for (uint32_t t = 0; t < hart->num_takes; t++) {
-        if (hart->takes[t].list >= rules->num_lists) {
+        const moev_take *take = &hart->takes[t];
+        if (take->list >= rules->num_lists || take->part >= rules->num_harts ||
+            find_take(hart, take->list)->part != take->part) {
             return false;
         }
     }
@@ -275,23 +288,13 @@ static uint32_t list_of(const moev_run *run, const struct moev_rules_state *s,
     return i;
 }
 
-static bool takes_from(const moev_hart_rules *hart, uint32_t list)
-{
-    for (uint32_t t = 0; t < hart->num_takes; t++) {
-        if (hart->takes[t].list == list) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool moev_rules_allow(const moev_run *run, const struct moev_rules_state *s, const moev_task *task,
                       uint32_t hart)
 {
     const moev_rules *rules = run->schedule->rules;
     uint32_t only = rules->harts[hart].only;
     return (only == 0 || allows(&rules->only[only - 1], task)) &&
-           takes_from(&rules->harts[hart], list_of(run, s, task));
+           find_take(&rules->harts[hart], list_of(run, s, task)) != NULL;
 }
 
 /* Counts the experts in use and their tokens. */
@@ -323,7 +326,7 @@ static uint64_t limits_of(const moev_rules *rules, uint32_t list)
 {
     uint64_t limits = 0;
     for (uint32_t h = 0; h < rules->num_harts; h++) {
-        if (takes_from(&rules->harts[h], list)) {
+        if (find_take(&rules->harts[h], list)) {
             limits |= (uint64_t) 1 << rules->harts[h].only;
         }
     }
@@ -405,27 +408,20 @@ static void sort(group *groups, size_t count, const moev_rules *rules)
     }
 }
 
-static uint32_t owner_of(const moev_rules *rules, const moev_list *list, uint32_t hart)
-{
-    return list->per == MOEV_PER_RUN         ? 0
-           : list->per == MOEV_PER_PROCESSOR ? rules->harts[hart].processor
-                                             : hart;
-}
-
 /* Finds the harts that can take from a bin, and the owners of its parts, in the
  * order of their numbers. Returns the number of owners. */
 static uint32_t find_owners(const moev_rules *rules, struct moev_rules_state *s, bin *b)
 {
-    const moev_list *list = &rules->lists[b->list];
     for (uint32_t i = 0; i < rules->num_harts; i++) {
         s->owners[i].speed = 0;
     }
     b->num_harts = 0;
     for (uint32_t h = 0; h < rules->num_harts; h++) {
         const moev_hart_rules *hart = &rules->harts[h];
-        if ((b->who >> hart->only & 1) && takes_from(hart, b->list)) {
+        const moev_take *take = find_take(hart, b->list);
+        if ((b->who >> hart->only & 1) && take) {
             b->num_harts++;
-            s->owners[owner_of(rules, list, h)].speed += hart->speed ? hart->speed : 1;
+            s->owners[take->part].speed += hart->speed ? hart->speed : 1;
         }
     }
     uint32_t count = 0;
@@ -450,7 +446,7 @@ static bool all_fit(const moev_run *run, const bin *b, const group *first, const
         }
         for (uint32_t h = 0; h < rules->num_harts; h++) {
             const moev_hart_rules *hart = &rules->harts[h];
-            if ((b->who >> hart->only & 1) && takes_from(hart, b->list) &&
+            if ((b->who >> hart->only & 1) && find_take(hart, b->list) &&
                 !moev_task_fits(run, g->first, h)) {
                 return false;
             }
@@ -616,29 +612,27 @@ static const moev_task *take(const moev_run *run, struct moev_rules_state *s, pa
 
 /* The next task from a bin, from the hart's own part first. */
 static const moev_task *take_from_bin(const moev_run *run, struct moev_rules_state *s, const bin *b,
-                                      bool from_back, uint32_t hart)
+                                      const moev_take *from, uint32_t hart)
 {
-    const moev_rules *rules = run->schedule->rules;
-    const moev_list *list = &rules->lists[b->list];
+    const moev_list *list = &run->schedule->rules->lists[b->list];
     part *parts = s->parts + b->first_part;
-    uint32_t own = owner_of(rules, list, hart);
 
     /* The first part whose owner has this number or a higher one. */
     uint32_t low = 0;
     uint32_t high = b->num_parts;
     while (low < high) {
         uint32_t middle = (low + high) / 2;
-        if (parts[middle].owner < own) {
+        if (parts[middle].owner < from->part) {
             low = middle + 1;
         } else {
             high = middle;
         }
     }
-    bool has_own = low < b->num_parts && parts[low].owner == own;
-    uint32_t most = list->help ? b->num_parts : has_own;
+    bool has_own = low < b->num_parts && parts[low].owner == from->part;
+    uint32_t most = from->help ? b->num_parts : has_own;
     for (uint32_t *visited = &s->cursors[hart].visited; *visited < most; ++*visited) {
         part *p = &parts[(low + *visited) % b->num_parts];
-        const moev_task *task = take(run, s, p, list, from_back);
+        const moev_task *task = take(run, s, p, list, from->from_back);
         if (task) {
             return task;
         }
@@ -658,7 +652,7 @@ const moev_task *moev_rules_next(const moev_run *run, struct moev_rules_state *s
                 if (b->list != from->list || b->stage != c->stage || !(b->who >> rules->only & 1)) {
                     continue;
                 }
-                const moev_task *task = take_from_bin(run, s, b, from->from_back, hart);
+                const moev_task *task = take_from_bin(run, s, b, from, hart);
                 if (task) {
                     return task;
                 }

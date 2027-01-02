@@ -19,7 +19,6 @@
 extern "C" {
 #endif
 
-#define MOEV_MAX_WORKERS 512
 #define MOEV_MAX_BLOCKS_AHEAD 7
 #define MOEV_WORKSPACE_ALIGN 64
 
@@ -120,9 +119,7 @@ typedef struct {
     uint32_t value;
 } moev_condition;
 
-/* A list can be divided in advance into one part for each processor or hart. */
-enum moev_per { MOEV_PER_RUN, MOEV_PER_PROCESSOR, MOEV_PER_HART, MOEV_NUM_PERS };
-
+/* How a list is divided in advance, if harts take from different parts of it. */
 enum moev_divide {
     MOEV_DIVIDE_WORK,    /* each task to the part that would finish it first */
     MOEV_DIVIDE_EXPERTS, /* the experts in use are dealt out in turn */
@@ -134,13 +131,19 @@ typedef struct {
     const moev_condition *when;
     uint32_t num_conditions; /* 0 for the last list, and only for that one */
     enum moev_order order;
-    enum moev_per per;
     enum moev_divide divide;
-    bool help; /* harts take from the other parts once their own is empty */
 } moev_list;
 
+/* A hart takes from one part of a list. Harts with the same part number share that
+ * part, so a list can be divided between harts, clusters, processors or memories. If
+ * all numbers are 0, the list has one part for all.
+ *
+ * A hart can take from a list more than once. For example, its own parts of two lists
+ * first, and then those of others. */
 typedef struct {
     uint32_t list;  /* index */
+    uint32_t part;  /* below num_harts, and the same each time it takes from this list */
+    bool help;      /* then takes from the other parts of the list, from the next number up */
     bool from_back; /* takes the last tasks first */
 } moev_take;
 
@@ -162,9 +165,8 @@ typedef struct {
 typedef struct {
     const moev_take *takes; /* gate and up tasks of all these lists, then the down tasks */
     uint32_t num_takes;
-    uint32_t only;      /* 0: no limit. n: only[n - 1] of the rules */
-    uint32_t processor; /* for lists with a part for each processor. Below num_harts */
-    uint32_t speed;     /* compared with other harts, to divide work. At most 65535. 0: 1 */
+    uint32_t only;  /* 0: no limit. n: only[n - 1] of the rules */
+    uint32_t speed; /* compared with other harts, to divide work. At most 65535. 0: 1 */
     size_t block_bytes;
     uint32_t blocks_ahead;
     size_t start_apart;

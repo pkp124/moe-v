@@ -15,6 +15,7 @@ enum {
     PANELS = 4,
     TASKS = EXPERTS * 2 * PANELS,
     MAX_HARTS = 4,
+    MANY_HARTS = 600,
     BLOCK = 1024,
     CUT = 64
 };
@@ -509,15 +510,15 @@ static void test_starts(void)
         {64, 40, 64, 1, "0+40 "},                         /* smaller than a cut */
         {64, 0, 64, 1, "0+0 "},
     };
-    static moev_worker workers[MOEV_MAX_WORKERS];
-    for (uint32_t h = 0; h < MOEV_MAX_WORKERS; h++) {
+    static moev_worker workers[MANY_HARTS];
+    for (uint32_t h = 0; h < MANY_HARTS; h++) {
         workers[h] = (moev_worker){.fast_bytes = 256};
     }
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         moev_task task = {.weight_bytes = cases[i].weight_bytes, .cut_bytes = cases[i].cut_bytes};
         moev_schedule schedule = {.start_apart = cases[i].start_apart};
         size_t total = 0;
-        moev_run run = make_run(&schedule, workers, MOEV_MAX_WORKERS);
+        moev_run run = make_run(&schedule, workers, MANY_HARTS);
         run.tasks = &task;
         run.num_tasks = 1;
         run.run_block = log_place;
@@ -687,16 +688,14 @@ static void test_refusals(void)
     CHECK(try_init((moev_schedule){.order = (enum moev_order) 3}, BLOCK) == MOEV_ERR_SCHEDULE,
           "unknown order");
 
-    static moev_worker workers[MOEV_MAX_WORKERS + 1];
-    for (uint32_t h = 0; h <= MOEV_MAX_WORKERS; h++) {
+    static moev_worker workers[MANY_HARTS];
+    for (uint32_t h = 0; h < MANY_HARTS; h++) {
         workers[h] = (moev_worker){.fast_bytes = BLOCK};
     }
     moev_schedule schedule = {0};
-    moev_run run = make_run(&schedule, workers, MOEV_MAX_WORKERS);
-    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "512 workers");
+    moev_run run = make_run(&schedule, workers, MANY_HARTS);
+    CHECK(moev_run_init(&run, workspace) == MOEV_OK, "many workers");
     CHECK(moev_run_init(&run, workspace + 8) == MOEV_ERR_SCHEDULE, "workspace is not aligned");
-    run.num_workers++;
-    CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "513 workers");
     run.num_workers = 0;
     CHECK(moev_run_init(&run, workspace) == MOEV_ERR_SCHEDULE, "no workers");
     run.num_workers = 1;

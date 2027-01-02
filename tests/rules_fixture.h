@@ -12,7 +12,7 @@ typedef struct {
     moev_schedule schedule; /* with these rules */
     moev_condition conditions[RULES_LISTS][2];
     moev_list lists[RULES_LISTS];
-    moev_take takes[RULES_HARTS][RULES_LISTS];
+    moev_take takes[RULES_HARTS][2 * RULES_LISTS];
     moev_hart_rules harts[RULES_HARTS];
     moev_only only[RULES_ONLY];
 } rules_fixture;
