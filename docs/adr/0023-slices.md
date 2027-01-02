@@ -1,6 +1,6 @@
 # 0023. Cut a panel between cores by depth, or by tokens if a policy says so
 
-**Status:** Proposed. Builds on [ADR 0022](0022-schedule-rules.md)
+**Status:** Accepted, 2027-01-02. Builds on [ADR 0022](0022-schedule-rules.md)
 
 ## Context
 
