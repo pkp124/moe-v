@@ -53,6 +53,16 @@ One layer of OLMoE's size on gem5 with 8 + 8 cores, one mixed list, and recordin
 | 1 | None | 512 | 4.74 | |
 | 1 | `until: share_left <= 1/2` | 687 | 4.75 | 0.3% |
 | 1 | `parts: 4` | 2048 | 4.90 | 2.4% |
+| 32 | None | 3776 | 37.28 | |
+| 32 | `until: share_left <= 1/2` | 3951 | 37.32 | 0.1% |
+| 32 | `until: share_left <= 1/2`, by tokens | 3776 | 37.30 | |
+| 32 | `parts: 4` | 15104 | 39.31 | 4.8% |
+
+- On 16 cores, cuts gain nothing: there are enough tasks to keep the cores busy to the end. `until` costs almost nothing there, because it cuts few tasks.
+- Adding the sums of one slice takes 900 cycles with one token and 1,900 with 32. Cutting everything in four therefore costs 3% to 5%.
+- By tokens, no task that `until` wanted to cut had more than 8 tokens, so nothing was cut.
+- The gain on hundreds of cores is not measured on gem5 yet, because its systems have at most 16.
+- The built-in schedule takes 0.5% longer for a layer with one token than before this change (4.99 against 4.96 million cycles).
 
 ## Consequences
 

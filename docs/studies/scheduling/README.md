@@ -1,6 +1,6 @@
 # Scheduling, tiling and transfers
 
-The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md), [ADR 0017](../../adr/0017-blocks-fit-l1.md) and [ADR 0019](../../adr/0019-start-apart.md).
+The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/0014-tiling-and-transfers.md), [ADR 0016](../../adr/0016-kernels-prefetch.md), [ADR 0017](../../adr/0017-blocks-fit-l1.md), [ADR 0019](../../adr/0019-start-apart.md) and [ADR 0023](../../adr/0023-slices.md).
 
 | File | What it does |
 | --- | --- |
@@ -22,6 +22,7 @@ The evidence for [ADR 0013](../../adr/0013-scheduling.md), [ADR 0014](../../adr/
 | `start_apart.c` | Bare-metal program that runs tasks with the harts starting apart, or with space between panels |
 | `schedules.c` | Bare-metal program that runs a whole layer of OLMoE's size with one of seven schedules, or with cut tasks |
 | `cut_costs.py` | Compares recordings of `schedules.c`: how many slices the cores ran, and how long adding sums took |
+| `results-cuts.txt` | Its output, for `SCHEDULE=7` with `SHARE_LEFT=50`, the same with `BY_TOKENS=1`, or `SLICES=4` |
 | `ideal_time.py` | The best possible times for the runs of `schedules.c` |
 | `dram_speed.c` | Bare-metal program that measures the DRAM bandwidth that all cores reach together |
 | `8n8w.yaml` | The 16-core system |
@@ -45,7 +46,7 @@ endforeach()
 
 `fetch_ahead.c` lists its settings at the top. Set `MOEV_ROWS_AHEAD` for the whole build, with `CFLAGS=-DMOEV_ROWS_AHEAD=0` in front of `cmake --preset gem5 --fresh`. CMake ignores it in a build folder that is already set up. Set the others with `target_compile_definitions` on the `fetch_ahead_<system>` targets. `start_apart.c` has its settings at the top as well, and runs one case at a time. The whole layer on 8 + 8 cores is `layer_speed.c` in [float-parts](../float-parts/README.md), built with `OWN_WEIGHTS=1`. The results for one wide core come from a copy of `1n.yaml` with VLEN 1024 and 512 kB of L2, and those for a larger L2 from a copy with only the L2 changed.
 
-`schedules.c` has its settings at the top. On 8 + 8 cores, gem5 needs 4 minutes for one token, half an hour for 32 and one to two hours for 128, so raise CTest's limit of 15 minutes with `set_tests_properties`. Each build leaves an object file of 400 MB. With `SMALL=1` the layer is small and has real weights, and every schedule must print the same checksum.
+`schedules.c` has its settings at the top. On 8 + 8 cores, gem5 needs 4 minutes for one token, half an hour for 32 and one to two hours for 128, so raise CTest's limit of 15 minutes with `set_tests_properties`. Each build leaves an object file of 400 MB. `cut_costs.py` needs recordings, so give these programs a buffer with `moev_add_trace_buffer(<target> 8388608)`. With `SMALL=1` the layer is small and has real weights, and every schedule must print the same checksum.
 
 ## What the model assumes
 
