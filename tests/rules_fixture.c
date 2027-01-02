@@ -83,7 +83,10 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
     for (uint32_t i = 0; i < RULES_ONLY; i++) {
         f->only[i] = (moev_only){.kinds = draw(&state, 1u << MOEV_NUM_KINDS),
                                  .first_expert = draw(&state, 4),
-                                 .num_experts = draw(&state, 4)};
+                                 .num_experts = draw(&state, 4),
+                                 .when = &f->only_when[i],
+                                 .num_conditions = draw(&state, 2)};
+        f->only_when[i] = random_condition(&state);
     }
     uint32_t does_all = draw(&state, harts);
     for (uint32_t h = 0; h < harts; h++) {
@@ -92,7 +95,7 @@ void rules_random(rules_fixture *f, uint32_t seed, uint32_t harts)
         hart->block_bytes = block_bytes[draw(&state, 3)];
         hart->blocks_ahead = draw(&state, 4);
         hart->start_apart = draw(&state, 2) * 640;
-        hart->only = h == does_all ? 0 : draw(&state, RULES_ONLY + 1);
+        hart->only = h == does_all ? 0 : draw(&state, 1u << RULES_ONLY);
         uint32_t first = draw(&state, lists);
         for (uint32_t i = 0; i < lists; i++) {
             if (h == does_all || draw(&state, 2)) {

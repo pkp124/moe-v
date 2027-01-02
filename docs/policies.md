@@ -91,7 +91,7 @@ A cluster is the cores that share the closest shared cache or scratchpad.
 | `kind` | `gate`, `up`, `gate_up`, `down`, `experts`, `attention` or `output`, with `==` or `!=` |
 | `load` | Tokens of an expert, compared with the average of the experts in use |
 | `tokens`, `batch_tokens` | Tokens of the task, and of the whole run. For the output matrix the run has 1 |
-| `layer`, `expert` | Numbers in the model. For the output matrix, `layer` is the number of layers |
+| `layer`, `expert` | Numbers in the model. `layer` is that of experts and attention. Use `part == output` for the output matrix |
 | `limited_by` | `memory` or `compute`: whether reading weights or computing takes longer. An estimate from measured core speeds and the peak bandwidth of the memory. Needs `--model` |
 
 **Kinds of work in `only`** are the kinds above, and two that are not tasks: `scores` (the heads of attention) and `shares` (routing, normalizing and adding results). A filter can have a `when` too. It then covers matrices, but not scores and shares.
@@ -106,7 +106,7 @@ A cluster is the cores that share the closest shared cache or scratchpad.
 | `help` | `nearest_first` or `none`: what a core does when its own list is empty. Today it helps the lists with the next numbers, which starts near it only if neighbours are numbered next to each other |
 | `from_back` | A group that takes the last tasks first |
 
-To change parameters of a policy without copying it:
+To change parameters of a policy without copying it. The file must be in the same folder:
 
 ```yaml
 schema: 1
@@ -128,14 +128,14 @@ With CMake, add `GROUPS one=p1.c1`. A whole processor is `p1`, and several are s
 ## What the tool refuses, and what it only reports
 
 - **Refused:** unknown words, system details, work that no core may do, a last class with a condition, and layers or experts that the model doesn't have (with `--model`).
-- **Reported:** rules that mean nothing on this system, such as "fast cores" where all are equal, and rules that the runtime can't follow yet.
+- **Reported:** rules that make no difference on this system, such as "fast cores" where all are equal, classes that get no work, and rules that the runtime can't follow yet. The tool finds them by leaving out each rule and comparing the result.
 
 Speeds of cores were measured for VLEN 256 and 1024 only. A policy that needs the speed of another core is refused.
 
 ## Not possible yet
 
 - Cutting tasks ([#52](https://github.com/pkp124/moe-v/issues/52)).
-- Weights in several memories ([#53](https://github.com/pkp124/moe-v/issues/53)). With several memories, `near_weights` already makes cores finish the list of their own memory first, but all weights are still in one of them.
+- Weights in several memories ([#53](https://github.com/pkp124/moe-v/issues/53)). With `lists: memory`, cores already finish the list of their own memory first, but all weights are still in one of them.
 - Shared experts, dense parts and layers without attention. The words exist, and the tool reports that the runtime has no such work.
 - Copies of experts, and pipelines between cores. For anything else there is `next_task`, a C function ([schedule.h](../include/moev/schedule.h)).
 

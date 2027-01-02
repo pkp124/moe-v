@@ -15,6 +15,7 @@ typedef struct {
     moev_take takes[RULES_HARTS][2 * RULES_LISTS];
     moev_hart_rules harts[RULES_HARTS];
     moev_only only[RULES_ONLY];
+    moev_condition only_when[RULES_ONLY];
 } rules_fixture;
 
 /* One list that every hart takes from. Change it from there. */

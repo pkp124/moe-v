@@ -155,7 +155,7 @@ static const moev_list lists[] = {
 static const moev_take all[] = {{.list = 0}, {.list = 1}};
 static const moev_only down_only = {.kinds = 1u << MOEV_KIND_DOWN};
 static const moev_hart_rules cores[] = {
-    {.takes = all, .num_takes = 2, .only = 1}, /* entry 1 of `only` below */
+    {.takes = all, .num_takes = 2, .only = 1u << 0}, /* entry 0 of `only` below */
     {.takes = all, .num_takes = 2},
 };
 static const moev_rules rules = {

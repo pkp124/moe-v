@@ -1,7 +1,8 @@
 # A must instead of a wish.
 schema: 1
 name: busy_only_on_fast
+parameters: { busy: 2 }
 
 groups: { fast: { speed: ">= 1.5" } }
-classes: { busy: { when: part == expert and load >= 2 }, rest: {} }
+classes: { busy: { when: part == expert and load >= busy }, rest: {} }
 filter: [{ work: busy, only_on: fast }]

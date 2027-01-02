@@ -8,7 +8,9 @@ works out what that means for the cores and memories of a system file, and repor
 """
 
 import argparse
+import copy
 import difflib
+import itertools
 import math
 import re
 import struct
@@ -31,20 +33,28 @@ KINDS = {
     "experts": ["GATE", "UP", "DOWN"], "attention": ["Q", "K", "V", "O"], "output": ["OUTPUT"],
     "scores": ["HEADS"], "shares": ["SHARES"], "mixer": [],
 }  # fmt: skip
-PARTS = {"expert": (0, 2), "attention": (3, 6), "output": (7, 7)}  # ranges of MATRICES
+PARTS = {"expert": KINDS["experts"], "attention": KINDS["attention"], "output": KINDS["output"]}
 FUTURE_PARTS = ["shared", "dense", "mixer"]  # the runtime has no such work yet
 LEVELS = ["system", "memory", "cluster", "core"]
 ORDERS = {"mixed": "MIXED", "largest_first": "LARGEST_FIRST", "as_listed": "AS_LISTED"}
-COMPARE = {"<": "LESS", "<=": "AT_MOST", "==": "EQUAL", ">=": "AT_LEAST", ">": "MORE"}
+COMPARE = {
+    "<": "LESS", "<=": "AT_MOST", "==": "EQUAL", ">=": "AT_LEAST", ">": "MORE", "!=": "NOT_EQUAL",
+    "in": "ONE_OF",
+}  # fmt: skip
 TEST = {
     "<": lambda a, b: a < b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b,
     ">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "!=": lambda a, b: a != b,
+    "in": lambda a, b: a in b,
 }  # fmt: skip
 
 Core = namedtuple("Core", "id name vlen cluster memory scratchpad speed")
 Condition = namedtuple("Condition", "fact compare value")
 Model = namedtuple("Model", "layers experts chosen")
 Table = namedtuple("Table", "work conditions barred")  # one moev_list. barred: ids of cores
+Limit = namedtuple("Limit", "cores kinds conditions")  # one moev_only
+RESERVED = """auto break case char const continue default do double else enum extern float for goto if
+    inline int long main register restrict return short signed sizeof static struct switch typedef
+    union unsigned void volatile while""".split()
 
 
 class PolicyError(Exception):
@@ -59,8 +69,18 @@ def check_words(mapping, allowed, where):
     return mapping
 
 
+def names_of(mapping, where):
+    """A mapping whose keys the user chose, such as groups. An empty one may be left blank."""
+    mapping = {} if mapping is None else mapping
+    for name in check_words(mapping, mapping, where):
+        if not re.fullmatch(r"[A-Za-z_]\w*", str(name)):
+            raise PolicyError(f"{where}: '{name}' is not a name")
+    return mapping
+
+
 def choose(word, allowed, where):
-    if word not in allowed:
+    allowed = [str(a) for a in allowed]
+    if not isinstance(word, str) or word not in allowed:
         close = difflib.get_close_matches(str(word), allowed, 1)
         hint = f". Did you mean '{close[0]}'?" if close else f". Known: {', '.join(allowed)}"
         raise PolicyError(f"{where}: unknown word '{word}'{hint}")
@@ -91,6 +111,14 @@ class System:
     """Cores of a system file (ADR 0008 and 0012), with the level that each one belongs to."""
 
     def __init__(self, raw):
+        if raw.get("schema") != 2 or not raw.get("cores") or not raw.get("memory"):
+            raise PolicyError("the system file must have schema 2, cores and memory")
+        try:
+            self.read(raw)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+            raise PolicyError(f"the system file can't be read: {type(e).__name__} {e}") from None
+
+    def read(self, raw):
         self.cores, self.memories = [], {}
         memory = raw["memory"]
         classes = sorted(raw["cores"].items(), key=lambda item: item[1]["id"])
@@ -100,14 +128,15 @@ class System:
             mine = {k: m for k, m in memory.items() if self.has(m, name)}
             caches = {k: m for k, m in mine.items() if m["kind"] == "cache"}
             level = next((k for k in caches if k not in {m["next"] for m in caches.values()}), None)
-            shared = None  # the closest level that cores share
+            shared = []  # levels that cores share
             while level in caches:
-                if shared is None and caches[level]["per"] != "core":
-                    shared = level
+                shared += [level] if caches[level]["per"] != "core" else []
                 level = caches[level]["next"]
             pads = [k for k, m in mine.items() if m["kind"] == "scratchpad"]
-            shared_pads = [k for k in pads if mine[k]["per"] != "core"]
-            shared = shared_pads[0] if shared_pads else shared
+            shared += [k for k in pads if mine[k]["per"] != "core"]
+            # The closest one. Of equally close ones, that of the fewest cores.
+            shared = min(shared, default=None,
+                         key=lambda k: (mine[k]["latency"], mine[k]["per"] == "system"))  # fmt: skip
             drams = [k for k, m in memory.items() if m["kind"] == "dram"]
             home = level if level in drams else drams[0]
             self.memories[home] = memory[home]
@@ -122,7 +151,7 @@ class System:
                          clusters.setdefault(place, len(clusters)),
                          homes.setdefault(home, len(homes)), bool(pads), SPEED_OF_VLEN.get(vlen))
                 )  # fmt: skip
-        clock = raw.get("simulation", {}).get("gem5", {}).get("clock", "1GHz")
+        clock = ((raw.get("simulation") or {}).get("gem5") or {}).get("clock", "1GHz")
         value, unit = re.fullmatch(r"([\d.]+)([GM])Hz", clock).groups()
         self.clock = float(value) * {"G": 1e9, "M": 1e6}[unit]
 
@@ -134,6 +163,8 @@ class System:
 
     def need_speeds(self, why):
         for core in self.cores:
+            if not core.vlen:
+                raise PolicyError(f"{why} compares speeds, and {core.name} has no vector unit")
             if core.speed is None:
                 raise PolicyError(
                     f"{why} needs the speed of cores with VLEN {core.vlen}, which was not "
@@ -180,7 +211,7 @@ def read_policy(path):
         check_words(data, ["schema", "name", "use", "with"], path)
         if data.get("schema") != 1:
             raise PolicyError(f"{path}: schema must be 1")
-        chosen = check_words(data.get("with", {}), data.get("with", {}), path)
+        chosen = names_of(data.get("with"), f"{path}: with")
         name = data.get("name")
         path = Path(path).parent / f"{data['use']}.yaml"
         data = read_yaml(path)
@@ -188,7 +219,7 @@ def read_policy(path):
     if data.get("schema") != 1:
         raise PolicyError(f"{path}: schema must be 1")
     data["name"] = name or data.get("name")
-    parameters = data.pop("parameters", {})
+    parameters = names_of(data.pop("parameters", None), f"{path}: parameters")
     check_words(chosen, list(parameters), f"{path}: with")
     for name in parameters:
         if name in WORDS:
@@ -204,22 +235,30 @@ WORDS = {*SECTIONS, *FACTS, *KINDS, *PARTS, *FUTURE_PARTS, *LEVELS, *ORDERS, "sh
 # ---- From words to tables ---------------------------------------------------------------------
 
 
+KIND_NUMBERS = range(10)  # MATRICES, then HEADS and SHARES
+DEFAULT_TAKE = {"order": "mixed", "lists": "system", "divide": "work", "help": "nearest_first"}
+
+
 class Plan:
-    def __init__(self, policy, system, model=None, given=None):
+    def __init__(self, policy, system, model=None, given=None, explain=True):
         self.policy, self.system, self.model = policy, system, model
         self.notes = []
         self.name = str(policy.get("name", ""))
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.name):
-            raise PolicyError("name: use small letters, digits and _, and start with a letter")
-        self.classes = check_words(policy.get("classes") or {"all": {}},
-                                   policy.get("classes") or {"all": {}}, "classes")  # fmt: skip
-        self.classes = {k: v or {} for k, v in self.classes.items()}
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.name) or self.name in RESERVED:
+            raise PolicyError(
+                "name: use small letters, digits and _, start with a letter, and avoid words of C"
+            )
+        classes = names_of(policy.get("classes"), "classes") or {"all": {}}
+        self.classes = {name: c or {} for name, c in classes.items()}
         self.groups = self.find_groups(given or {})
         self.check_cuts()
         self.rules = {name: self.take_rule(name) for name in self.classes}
-        ways = {rule["divide"] for rule in self.rules.values()}
+        divided = [rule for rule in self.rules.values() if self.is_divided(rule)]
+        ways = {rule["divide"] for rule in divided}
         if {"work", "equal"} <= ways:
             raise PolicyError("take.divide: one policy can't use both work and equal")
+        if "work" in ways:
+            self.system.need_speeds("take.divide: work")
         self.ignore_speed = "equal" in ways
         self.limits = self.find_limits()
         self.lists = self.find_lists()
@@ -227,18 +266,73 @@ class Plan:
         self.wishes = self.find_wishes()
         self.parts = self.number_parts()
         self.takes = [self.takes_of(core) for core in system.cores]
+        if explain:
+            self.explain(given)
 
     def note(self, text):
         if text not in self.notes:
             self.notes.append(text)
 
+    def is_divided(self, rule):
+        return len({self.place(c, rule["lists"]) for c in self.system.cores}) > 1
+
+    def meaning(self):
+        """What the tables do. Two policies with the same meaning act alike here."""
+        lists = []
+        for t in self.lists:
+            rule = self.rules[t.work]
+            divide = rule["divide"] if self.is_divided(rule) else None
+            lists.append((t.conditions, rule["order"], divide))
+        limits = [
+            {(x.kinds, x.conditions) for x in self.limits
+             if core.id in x.cores and x.kinds != frozenset(KIND_NUMBERS)}
+            for core in self.system.cores
+        ]  # fmt: skip
+        return lists, self.takes, limits
+
+    def explain(self, given):
+        """Notes every rule that can be left out without a change."""
+
+        def is_useless(change):
+            policy = copy.deepcopy(self.policy)
+            change(policy)
+            try:
+                return Plan(policy, self.system, self.model, given, False).meaning() == self.meaning()
+            except PolicyError:
+                return False
+
+        for part in ("filter", "prefer"):
+            for i, rule in enumerate(self.policy.get(part) or []):
+                group = rule.get("cores", rule.get("only_on")) if isinstance(rule, dict) else None
+                if group and not self.groups[group]:
+                    continue  # the group has a note already
+                if rule == "near_weights" and any("near_weights" in n for n in self.notes):
+                    continue
+                if is_useless(lambda policy: policy[part].pop(i)):
+                    self.note(f"{part}, rule {i + 1} makes no difference here")
+        takes = [("take", lambda policy: policy["take"])] if self.policy.get("take") else []
+        takes += [
+            (f"classes.{name}.take", lambda policy, name=name: policy["classes"][name]["take"])
+            for name, c in self.classes.items() if c.get("take")
+        ]  # fmt: skip
+        for where, find in takes:
+            for field, value in find(self.policy).items():
+                if value == DEFAULT_TAKE.get(field) and where == "take":
+                    continue
+                if field == "from_back" and not self.groups[value]:
+                    continue
+                if field == "lists" and not any(self.is_divided(r) for r in self.rules.values()):
+                    continue
+                if is_useless(lambda policy: find(policy).pop(field)):
+                    self.note(f"{where}.{field} makes no difference here")
+
     # Groups
 
     def find_groups(self, given):
-        groups = check_words(self.policy.get("groups", {}), self.policy.get("groups", {}), "groups")
+        groups = names_of(self.policy.get("groups"), "groups")
         found = {name: self.find_group(name, g) for name, g in groups.items()}
         for name, text in given.items():
-            choose(name, [n for n, g in groups.items() if "pick" in g], "--group")
+            choose(name, [n for n, g in groups.items() if "speed" not in g], "--group")
             found[name] = self.named_cores(text)
             self.note(f"group {name} was named in the command: {self.names(found[name])}")
         for name, cores in found.items():
@@ -248,7 +342,8 @@ class Plan:
 
     def find_group(self, name, g):
         where = f"groups.{name}"
-        check_words(g, ["speed"] if "speed" in g else ["pick", "of", "at_most"], where)
+        speed = isinstance(g, dict) and "speed" in g
+        check_words(g, ["speed"] if speed else ["pick", "of", "at_most"], where)
         cores = self.system.cores
         if "speed" in g:
             match = re.fullmatch(r"(<|<=|>|>=)\s*([\d./]+)", str(g["speed"]).strip())
@@ -293,9 +388,9 @@ class Plan:
     def needs_of(self, group):
         """The kinds of work that a filter leaves to a group."""
         found = set()
-        for f in self.policy.get("filter", []):
-            if isinstance(f, dict) and f.get("cores") == group:
-                found |= {k for word in f.get("only") or [] for k in KINDS.get(word, [])}
+        for f in self.filters("cores", check_groups=False):
+            if f["cores"] == group:
+                found |= self.only_kinds(f)
         return found
 
     def named_cores(self, text):
@@ -325,44 +420,37 @@ class Plan:
             choose(fact, FACTS, where)
             options = self.term(fact, compare, value, where)
             alternatives = [a + o for a in alternatives for o in options]
-        return [a for a in alternatives if self.kinds_of(a)]
+        return [a for a in map(self.simplify, alternatives) if a is not None]
 
     def term(self, fact, compare, value, where):
+        everything = frozenset(range(len(MATRICES)))
         if fact in ("part", "kind"):
             if compare not in ("==", "!="):
                 raise PolicyError(f"{where}: {fact} can only be compared with == and !=")
             if fact == "part":
                 choose(value, [*PARTS, *FUTURE_PARTS], where)
-                low, high = PARTS.get(value, (1, 0))
+                kinds = PARTS.get(value, [])
             else:
                 choose(value, [k for k, v in KINDS.items() if set(v) <= set(MATRICES)], where)
-                places = [MATRICES.index(k) for k in KINDS[value]]
-                low, high = (min(places), max(places)) if places else (1, 0)
-            if low > high:
+                kinds = KINDS[value]
+            if not kinds:
                 self.note(f"the runtime has no work of {fact} {value} yet")
-                return [] if compare == "==" else [[]]
-            if compare == "==":
-                return [self.kind_range(low, high)]
-            last = len(MATRICES) - 1
-            return [self.kind_range(a, b) for a, b in ((0, low - 1), (high + 1, last)) if a <= b]
+            found = frozenset(MATRICES.index(k) for k in kinds)
+            return [[Condition("kind", "in", found if compare == "==" else everything - found)]]
         if fact == "limited_by":
             return self.limited_by(compare, value, where)
         amount = number(value, where)
-        if compare == "!=":
-            return [[Condition(fact, "<", amount)], [Condition(fact, ">", amount)]]
+        if (amount * (100 if fact == "load" else 1)).denominator != 1:
+            raise PolicyError(f"{where}: '{fact} {compare} {value}' is too fine")
+        if not 0 <= amount < 1 << 24:
+            raise PolicyError(f"{where}: {value} is too large or negative")
         count = {"layer": "layers", "expert": "experts"}.get(fact)
         if count and self.model:
             count = getattr(self.model, count)
-            if not any(TEST[compare](x, amount) for x in range(count)):
+            tested = "==" if compare == "!=" else compare
+            if not any(TEST[tested](x, amount) for x in range(count)):
                 raise PolicyError(f"{where}: this model has only {count} {fact}s")
         return [[Condition(fact, compare, amount)]]
-
-    @staticmethod
-    def kind_range(low, high):
-        if low == high:
-            return [Condition("kind", "==", low)]
-        found = [Condition("kind", ">=", low)] if low else []
-        return found + ([Condition("kind", "<=", high)] if high < len(MATRICES) - 1 else [])
 
     def limited_by(self, compare, value, where):
         """Memory is the limit up to a number of tokens, which differs for experts."""
@@ -384,20 +472,25 @@ class Plan:
         )
         test = "<=" if (value == "memory") == (compare == "==") else ">"
         return [
-            [*self.kind_range(0, 2), Condition("batch_tokens", test, Fraction(experts))],
-            [*self.kind_range(3, 7), Condition("batch_tokens", test, Fraction(matrices))],
+            [Condition("kind", "in", frozenset(range(3))), Condition("batch_tokens", test, Fraction(experts))],
+            [Condition("kind", "in", frozenset(range(3, 8))), Condition("batch_tokens", test, Fraction(matrices))],
         ]
 
     @staticmethod
-    def kinds_of(conditions):
-        """The matrices for which the conditions can hold."""
-        kinds = [c for c in conditions if c.fact == "kind"]
-        return [k for i, k in enumerate(MATRICES) if all(TEST[c.compare](i, c.value) for c in kinds)]
+    def simplify(conditions):
+        """Joins the conditions on the kind. None if they can't all hold."""
+        kinds = frozenset(range(len(MATRICES)))
+        for c in conditions:
+            kinds = kinds & c.value if c.fact == "kind" else kinds
+        others = tuple(c for c in conditions if c.fact != "kind")
+        if not kinds:
+            return None
+        return others if len(kinds) == len(MATRICES) else (Condition("kind", "in", kinds), *others)
 
     # The five parts
 
     def check_cuts(self):
-        rules = [("cut", self.policy.get("cut", {"until": "share_left <= 1/2"}))]
+        rules = [("cut", self.policy.get("cut") or {"until": "share_left <= 1/2"})]
         for name, c in self.classes.items():
             check_words(c, ["when", "cut", "take"], f"classes.{name}")
             if "cut" in c:
@@ -415,46 +508,53 @@ class Plan:
             self.note(f"{where} is not used yet, because the runtime can't cut tasks")
 
     def take_rule(self, name):
-        rule = {"order": "mixed", "lists": "system", "divide": "work", "help": "nearest_first"}
+        rule = dict(DEFAULT_TAKE)
         for where, more in (
-            ("take", self.policy.get("take", {})),
-            (f"classes.{name}.take", self.classes[name].get("take", {})),
+            ("take", self.policy.get("take") or {}),
+            (f"classes.{name}.take", self.classes[name].get("take") or {}),
         ):
-            rule.update(check_words(more, [*rule, "from_back"], where))
+            rule.update(check_words(more, [*DEFAULT_TAKE, "from_back"], where))
         choose(rule["order"], ORDERS, "take.order")
         choose(rule["lists"], LEVELS, "take.lists")
         choose(rule["divide"], ["work", "equal", "experts"], "take.divide")
         choose(rule["help"], ["nearest_first", "none"], "take.help")
         if "from_back" in rule:
             choose(rule["from_back"], self.groups, "take.from_back")
-        if len({self.place(c, rule["lists"]) for c in self.system.cores}) == 1:
-            if rule["lists"] != "system":
-                self.note(f"one {rule['lists']} here, so lists are not divided")
-        elif rule["divide"] == "work":
-            self.system.need_speeds("take.divide: work")
+        if rule["lists"] != "system" and not self.is_divided(rule):
+            self.note(f"one {rule['lists']} here, so lists are not divided")
         return rule
 
     def find_limits(self):
-        """What each core may run, from the filters without a condition. None: everything."""
-        limits = {}
+        """What the filters leave to cores. A limit with conditions is only for some work."""
+        limits = []
         for f in self.filters("cores"):
+            cores, kinds = self.groups[f["cores"]], self.only_kinds(f)
+            allowed = frozenset([*MATRICES, "HEADS", "SHARES"].index(k) for k in kinds)
             if "when" not in f:
-                kinds = self.only_kinds(f)
-                for core in self.groups[f["cores"]]:
-                    limits[core] = limits.get(core, kinds) & kinds
-        return limits
+                limits.append(Limit(cores, allowed, ()))
+                continue
+            alternatives = self.parse(f["when"], "filter.when")
+            if cores and not {"HEADS", "SHARES"} <= kinds:
+                self.note(
+                    f"group {f['cores']} still does its share of routing and adding results, "
+                    "because a filter with 'when' only covers matrices"
+                )
+            limits += [Limit(cores, allowed, tuple(a)) for a in alternatives]
+        return [x for x in limits if x.cores]
 
-    def filters(self, which):
-        rules = self.policy.get("filter", [])
+    def filters(self, which, check_groups=True):
+        rules = self.policy.get("filter") or []
         if not isinstance(rules, list):
             raise PolicyError("filter: must be a list")
         for f in rules:
-            check_words(f, ["cores", "only", "when"] if "cores" in f else ["work", "only_on"], "filter")
-            if "cores" in f:
-                choose(f["cores"], self.groups, "filter.cores")
+            by_cores = isinstance(f, dict) and "cores" in f
+            check_words(f, ["cores", "only", "when"] if by_cores else ["work", "only_on"], "filter")
+            if by_cores:
                 if not isinstance(f.get("only"), list):
                     raise PolicyError("filter: 'only' must be a list of kinds of work")
-            else:
+                if check_groups:
+                    choose(f["cores"], self.groups, "filter.cores")
+            elif check_groups:
                 choose(f.get("work"), self.classes, "filter.work")
                 choose(f.get("only_on"), self.groups, "filter.only_on")
             if which in f:
@@ -478,56 +578,84 @@ class Plan:
                     if when is not None
                     else f"classes: nothing is left for the classes after '{name}'"
                 )
-            alternatives = [[]] if when is None else self.parse(when, f"classes.{name}")
-            if not alternatives:
-                self.note(f"class {name} has no work here")
             barred = set()
             for f in self.filters("work"):
                 if f["work"] == name and self.groups[f["only_on"]]:
                     barred |= everyone - self.groups[f["only_on"]]
-            lists += [Table(name, a, barred) for a in alternatives]
-        for f in self.filters("when"):
-            lists = self.split(lists, f)
+            for a in [()] if when is None else self.parse(when, f"classes.{name}"):
+                lists.append(Table(name, a, barred))
+                if not a:
+                    return lists  # it takes everything
         return lists
 
-    def split(self, lists, f):
-        """A filter with a condition: puts the work for which it holds in lists of its own."""
-        cores, kinds = self.groups[f["cores"]], self.only_kinds(f)
-        alternatives = self.parse(f["when"], "filter.when")
-        if not cores:
-            return lists
-        if not {"HEADS", "SHARES"} <= kinds:
-            self.note(
-                f"group {f['cores']} still does its share of routing and adding results, because "
-                "a filter with 'when' only covers matrices"
-            )
-        found = []
-        for t in lists:
-            for a in alternatives:
-                conditions = t.conditions + a
-                for i, kind in enumerate(MATRICES):
-                    if kind in kinds and kind in self.kinds_of(conditions):
-                        found.append(t._replace(conditions=[*conditions, Condition("kind", "==", i)]))
-                if self.kinds_of(conditions):
-                    found.append(t._replace(conditions=conditions, barred=t.barred | cores))
-            found.append(t)
-        return found
+    # Which work is possible
+
+    def samples(self):
+        """Every combination of facts that the conditions can tell apart. Each is a task."""
+        conditions = [c for x in [*self.lists, *self.limits] for c in x.conditions]
+
+        def around(fact, low, high=None):
+            step = Fraction(1, 200) if fact == "load" else 1
+            values = {c.value + d for c in conditions if c.fact == fact for d in (-step, 0, step)}
+            return sorted(v for v in values | {low} if v >= low and (high is None or v <= high))
+
+        model = self.model
+        load = around("load", Fraction(1, 200))
+        batches = sorted({*around("batch_tokens", 1), *around("tokens", 1)})
+        layers = around("layer", 0, model.layers - 1 if model else None)
+        experts = around("expert", 0, model.experts - 1 if model else None)
+        for kind in range(len(MATRICES)):
+            name = MATRICES[kind]
+            if name == "OUTPUT":
+                last = [model.layers] if model else [x for x in layers if x] or [1]
+                facts = itertools.product([1], [1], last, [None], [1])
+            elif name in KINDS["attention"]:
+                facts = ((b, b, x, None, 1) for b in batches for x in layers)
+            else:
+                facts = itertools.product(batches, batches, layers, experts, load)
+            for tokens, batch, layer, expert, share in facts:
+                if tokens <= batch:
+                    yield {"kind": kind, "tokens": tokens, "batch_tokens": batch, "layer": layer,
+                           "expert": expert, "load": share}  # fmt: skip
+
+    @staticmethod
+    def holds(conditions, task):
+        return all(
+            task[c.fact] is not None and TEST[c.compare](task[c.fact], c.value) for c in conditions
+        )
 
     def check_work(self):
-        def may(core, kind):
-            return core.id not in self.limits or kind in self.limits[core.id]
-
-        cores = self.system.cores
-        for kind, text in (("HEADS", "scores"), ("SHARES", "shares")):
-            if not any(may(c, kind) for c in cores):
+        for kind, text in ((8, "scores"), (9, "shares")):
+            if all(
+                any(c.id in x.cores and not x.conditions and kind not in x.kinds for x in self.limits)
+                for c in self.system.cores
+            ):
                 raise PolicyError(f"no core may run {text}")
-        for t in self.lists:
-            for kind in self.kinds_of(t.conditions):
-                if not any(c.vlen and c.id not in t.barred and may(c, kind) for c in cores):
-                    raise PolicyError(f"no core may run {kind.lower()} tasks of class {t.work}")
+        kinds_of_cores = {
+            (tuple(c.id in t.barred for t in self.lists), tuple(c.id in x.cores for x in self.limits))
+            for c in self.system.cores if c.vlen
+        }  # fmt: skip
+        used = set()
+        for task in self.samples():
+            index = next(i for i, t in enumerate(self.lists) if self.holds(t.conditions, task))
+            used.add(self.lists[index].work)
+            against = [
+                task["kind"] not in x.kinds and self.holds(x.conditions, task) for x in self.limits
+            ]
+            if not any(
+                not barred[index] and not any(a and b for a, b in zip(limited, against))
+                for barred, limited in kinds_of_cores
+            ):
+                raise PolicyError(
+                    f"no core may run {MATRICES[task['kind']].lower()} tasks of class "
+                    f"{self.lists[index].work}, for example with {task['batch_tokens']} tokens at once"
+                )
+        for name in self.classes:
+            if name not in used:
+                self.note(f"class {name} gets no work here")
 
     def find_wishes(self):
-        wishes = self.policy.get("prefer", [])
+        wishes = self.policy.get("prefer") or []
         if not isinstance(wishes, list):
             raise PolicyError("prefer: must be a list, with the most important wish first")
         for w in wishes:
@@ -535,7 +663,7 @@ class Plan:
                 choose(w, ["near_weights"], "prefer")
                 if len(self.system.memories) == 1:
                     self.note("near_weights has no effect, because there is one memory")
-                else:
+                elif any(r["lists"] == "memory" for r in self.rules.values()):
                     self.note(
                         "near_weights: cores start with the lists of their own memory, but all "
                         "weights are in one memory until the loader can divide them"
@@ -578,7 +706,7 @@ class Plan:
                 takes[-1] = take  # helping starts with the own part
             else:
                 takes.append(take)
-        if self.limits.get(core.id) is not None and not self.limits[core.id] & set(MATRICES):
+        if any(core.id in x.cores and not x.conditions and not x.kinds - {8, 9} for x in self.limits):
             return ()
         return tuple(takes)
 
@@ -595,9 +723,7 @@ class Plan:
         for i, t in enumerate(self.lists):
             rule, fields = self.rules[t.work], []
             if t.conditions:
-                out.append(f"static const moev_condition {name}_when{i}[] = {{")
-                out += [f"    {self.condition(c)}," for c in t.conditions]
-                out.append("};")
+                out += self.write_conditions(f"{name}_when{i}", t.conditions)
                 fields += [f".when = {name}_when{i}", f".num_conditions = {len(t.conditions)}"]
             fields += [f".order = MOEV_ORDER_{ORDERS[rule['order']]}",
                        f".divide = MOEV_DIVIDE_{'EXPERTS' if rule['divide'] == 'experts' else 'WORK'}"]  # fmt: skip
@@ -616,20 +742,31 @@ class Plan:
                 ]
                 out.append("};")
 
-        only = {}
-        for core in self.system.cores:
-            if core.id in self.limits:
-                only.setdefault(self.mask(self.limits[core.id]), len(only) + 1)
+        limits, only = [], []
+        for i, x in enumerate(self.limits):
+            fields = []
+            if x.conditions:
+                out += self.write_conditions(f"{name}_limit{i}", x.conditions)
+                fields = [f".when = {name}_limit{i}", f".num_conditions = {len(x.conditions)}"]
+            # 0 would allow everything. Conditions never cover the heads, so they can stand for
+            # nothing there. Elsewhere, two limits that exclude each other do.
+            masks = [self.mask(x.kinds)] if x.kinds else ["1u << MOEV_KIND_HEADS"]
+            if not x.kinds and not x.conditions:
+                masks.append("1u << MOEV_KIND_SHARES")
+            for mask in masks:
+                only.append(x.cores)
+                limits.append(f"    {{{', '.join([f'.kinds = {mask}', *fields])}}},")
+        if len(only) > 64:
+            raise PolicyError("filter: too many limits")
         if only:
-            out.append(f"static const moev_only {name}_only[] = {{")
-            out += [f"    {{.kinds = {mask}}}," for mask in only]
-            out.append("};")
+            out += [f"static const moev_only {name}_only[] = {{", *limits, "};"]
 
         out.append(f"static const moev_hart_rules {name}_cores[] = {{")
         for core, takes in zip(self.system.cores, self.takes):
             fields = [f".takes = {tables[takes]}, .num_takes = {len(takes)}"] if takes else []
-            if core.id in self.limits:
-                fields.append(f".only = {only[self.mask(self.limits[core.id])]}")
+            limited = sum(1 << i for i, cores in enumerate(only) if core.id in cores)
+            if limited:
+                fields.append(f".only = {limited:#x}")
             fields += [f".speed = {1 if self.ignore_speed else core.speed or 1}", f".start_apart = {START_APART}"]
             if core.scratchpad:
                 fields.append(".blocks_ahead = 1")
@@ -649,36 +786,50 @@ class Plan:
         ]
         return "\n".join(out)
 
-    @staticmethod
-    def condition(c):
-        compare, value = c.compare, c.value
-        if c.fact == "kind":
-            return f"{{MOEV_FACT_KIND, MOEV_{COMPARE[compare]}, MOEV_KIND_{MATRICES[value]}}}"
-        if c.fact == "load":
-            value *= 100
-        if value.denominator != 1 or not 0 <= value < 1 << 32:
-            raise PolicyError(f"{c.fact} {compare} {c.value}: the number is too large or too fine")
-        return f"{{MOEV_FACT_{c.fact.upper()}, MOEV_{COMPARE[compare]}, {value}}}"
+    def write_conditions(self, name, conditions):
+        out = [f"static const moev_condition {name}[] = {{"]
+        for c in conditions:
+            value = self.mask(c.value) if c.fact == "kind" else c.value * (100 if c.fact == "load" else 1)
+            out.append(f"    {{MOEV_FACT_{c.fact.upper()}, MOEV_{COMPARE[c.compare]}, {value}}},")
+        return [*out, "};"]
 
     @staticmethod
     def mask(kinds):
-        # 0 would mean no limit. A core that may run nothing has no lists, so any matrix will do.
-        return " | ".join(f"1u << MOEV_KIND_{k}" for k in sorted(kinds)) or "1u << MOEV_KIND_GATE"
+        names = [*MATRICES, "HEADS", "SHARES"]
+        return " | ".join(f"1u << MOEV_KIND_{names[k]}" for k in sorted(kinds))
+
+    @staticmethod
+    def show(conditions):
+        names = [k.lower() for k in MATRICES]
+        return " and ".join(
+            f"kind is {' or '.join(names[k] for k in sorted(c.value))}" if c.fact == "kind"
+            else f"{c.fact} {c.compare} {float(c.value):g}"
+            for c in conditions
+        )  # fmt: skip
 
     def report(self):
         out = [f"{self.name} on {len(self.system.cores)} cores"]
         out += [f"  group {name}: {self.names(cores)}" for name, cores in self.groups.items()]
         groups = {}
+        words = [*(k.lower() for k in MATRICES), "scores", "shares"]
         for core in self.system.cores:
-            only = self.limits.get(core.id)
-            text = ", then ".join(
-                f"{self.lists[i].work}{' (and helps)' if far else ''}"
-                f"{' from the back' if back else ''}"
-                for i, _, far, back in self.takes[core.id]
-            )
-            if only is not None:
-                words = [{"HEADS": "scores"}.get(k, k.lower()) for k in sorted(only)]
-                text = f"only {', '.join(words) or 'nothing'}"
+            steps = []
+            for i, _, far, back in self.takes[core.id]:
+                rule = self.rules[self.lists[i].work]
+                own = f" of its {rule['lists']}" if self.is_divided(rule) else ""
+                steps.append(f"{self.lists[i].work}{own}{' and then others' if far else ''}"
+                             f"{' from the back' if back else ''}")  # fmt: skip
+            text = ", then ".join(steps) or "no matrices"
+            limits = [x for x in self.limits if core.id in x.cores]
+            always = [x.kinds for x in limits if not x.conditions]
+            if always:
+                kinds = frozenset.intersection(*always)
+                text += f". Only {', '.join(words[k] for k in sorted(kinds)) or 'nothing'}"
+            for x in limits:
+                if x.conditions:
+                    shown = ", ".join(words[k] for k in sorted(x.kinds) if k < 8)
+                    shown = f"Only {shown}" if shown else "No matrices"
+                    text += f". {shown} when {self.show(x.conditions)}"
             groups.setdefault(text, []).append(core.name)
         for text, cores in groups.items():
             shown = ", ".join(cores if len(cores) <= 8 else [*cores[:3], "...", cores[-1]])
@@ -707,7 +858,7 @@ def main(argv=None):
             Path(args.report).write_text(plan.report())
         else:
             print(plan.report(), end="")
-    except PolicyError as e:
+    except (PolicyError, OSError) as e:
         print(f"{args.policy}: {e}" if str(args.policy) not in str(e) else e, file=sys.stderr)
         return 1
     return 0

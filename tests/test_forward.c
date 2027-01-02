@@ -389,7 +389,7 @@ static void test_limits(const moev_model *model)
     for (uint32_t h = 1; h < MAX_HARTS; h++) {
         moe.only[h].kinds = moe_kinds[h];
         matrices.only[h].kinds = matrix_kinds[h];
-        moe.harts[h].only = matrices.harts[h].only = h + 1;
+        moe.harts[h].only = matrices.harts[h].only = 1u << h;
     }
     for (uint32_t h = 0; h < MAX_HARTS; h++) {
         moev_trace_start(&clock, h, MAX_HARTS, 0);

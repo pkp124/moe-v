@@ -63,7 +63,7 @@ Rules are constant C tables in [schedule.h](../../include/moev/schedule.h):
 | `moev_list` | Which tasks belong to a list, their order, and whether a divided list shares out work or experts |
 | `moev_take` | Which part of which list a core takes from, from which end, and whether it then helps with the other parts |
 | `moev_hart_rules` | What a core takes, in order, its speed, its blocks, and its limit |
-| `moev_only` | A limit to kinds of work, to some experts, or both |
+| `moev_only` | A limit to kinds of work, to some experts, or both. It can have conditions, and a core can have several |
 
 - Tasks are sorted in groups that are equal: one matrix of one expert. Sorting 64 experts means sorting 192 groups instead of 4,096 tasks.
 - Cores that share a part have the same part number. The runtime doesn't know why they share it: a tool can number parts by core, cluster, processor or memory.

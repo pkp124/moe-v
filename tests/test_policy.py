@@ -5,10 +5,13 @@ model layers with the real runtime (policy_run.c), and checks that the cores did
 means. The checks know the systems from SYSTEMS below, and not from the tool.
 """
 
+import random
+import re
 import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -237,13 +240,19 @@ def nothing_more(t, cores):
     pass
 
 
+def one_runs_down(t, cores):
+    runs_only({DOWN}, one_core)(t, cores)
+    if one_core(cores) and t.moe and len(t.stages[1]) > 2 * len(cores.all):
+        assert 0 in {c for c, _ in t.stages[1]}
+
+
 CHECKS = {
     "attention_cluster": runs_only({Q, K, V, O, OUTPUT}, one_cluster),
     "balanced": nothing_more,  # see test_takes
     "busy_only_on_fast": busy_stays_on_fast,
     "busy_to_fast": fast_start_busy,
     "cluster_per_expert": expert_stays("cluster"),
-    "down_only_core": runs_only({DOWN}, one_core),
+    "down_only_core": one_runs_down,
     "early_layers_apart": mixed_order,  # without cuts, both classes are the same
     "few_cores_when_memory_limits": rest_for_memory,
     "fixed_by_expert": expert_stays(None),
@@ -261,10 +270,128 @@ CHECKS = {
 }
 
 
+# ---- Random policies, read a second time without the tool ---------------------------------------
+
+KIND_WORDS = {
+    "gate": {GATE}, "up": {UP}, "gate_up": {GATE, UP}, "down": {DOWN}, "experts": {GATE, UP, DOWN},
+    "attention": {Q, K, V, O}, "output": {OUTPUT}, "scores": set(), "shares": set(),
+}  # fmt: skip
+PART_WORDS = {"expert": {GATE, UP, DOWN}, "attention": {Q, K, V, O}, "output": {OUTPUT},
+              "shared": set(), "mixer": set()}  # fmt: skip
+COMPARE = {
+    "<": lambda a, b: a < b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b,
+    ">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "!=": lambda a, b: a != b,
+}  # fmt: skip
+
+
+def random_when(rnd):
+    def term():
+        fact = rnd.choice(["part", "kind", "load", "tokens", "batch_tokens", "layer", "expert"])
+        if fact in ("part", "kind"):
+            words = PART_WORDS if fact == "part" else list(KIND_WORDS)[:7]
+            return f"{fact} {rnd.choice(['==', '!='])} {rnd.choice(list(words))}"
+        value = rnd.choice({"load": ["1/2", "1", "2"], "tokens": [1, 4, 8], "batch_tokens": [1, 64],
+                            "layer": [1, 7, 8], "expert": [1, 3, 20]}[fact])  # fmt: skip
+        return f"{fact} {rnd.choice(list(COMPARE))} {value}"
+
+    return " and ".join(term() for _ in range(rnd.choice([1, 1, 2])))
+
+
+def random_policy(rnd, name):
+    groups = {"fast": {"speed": ">= 1.5"}, "slow": {"speed": "< 1.5"},
+              "half": {"pick": "1/2", "of": "cluster"}}  # fmt: skip
+    classes = {f"c{i}": {"when": random_when(rnd)} for i in range(rnd.randrange(3))} | {"rest": {}}
+    filters = []
+    for _ in range(rnd.randrange(4)):
+        if rnd.random() < 0.3:
+            filters.append({"work": rnd.choice(list(classes)), "only_on": rnd.choice(list(groups))})
+        else:
+            words = ["scores", "shares", *rnd.sample(list(KIND_WORDS)[:7], rnd.randrange(4))]
+            when = {"when": random_when(rnd)} if rnd.random() < 0.5 else {}
+            filters.append({"cores": rnd.choice(list(groups)), "only": words, **when})
+    wishes = [{"work": rnd.choice(list(classes)), "cores": rnd.choice(list(groups))}]
+    return {"schema": 1, "name": name, "groups": groups, "classes": classes, "filter": filters,
+            "prefer": wishes[: rnd.randrange(2)], "cut": "none",
+            "take": {"order": "largest_first"}}  # fmt: skip
+
+
+def holds(when, task, t):
+    expert, kind, tokens, _ = task
+    facts = {"load": Fraction(tokens) / Fraction(t.average), "tokens": tokens, "layer": t.layer,
+             "batch_tokens": t.batch, "expert": expert}  # fmt: skip
+    for term in when.split(" and ") if when else []:
+        fact, compare, value = term.split()
+        if fact in ("part", "kind"):
+            found = kind in (PART_WORDS if fact == "part" else KIND_WORDS)[value]
+            ok = found == (compare == "==")
+        else:
+            ok = COMPARE[compare](facts[fact], Fraction(value))
+            ok = ok and (fact != "expert" or kind in PART_WORDS["expert"])
+        if not ok:
+            return False
+    return True
+
+
+def check_random(policy, t, cores):
+    groups = {"fast": cores.fast, "slow": cores.slow, "half": half_of_clusters(cores)}
+
+    def class_of(task):
+        return next(c for c, x in policy["classes"].items() if holds(x.get("when"), task, t))
+
+    def may(core, task):
+        for f in policy["filter"]:
+            if "cores" in f:
+                kinds = set().union(*(KIND_WORDS[w] for w in f["only"]))
+                if core in groups[f["cores"]] and holds(f.get("when"), task, t):
+                    if task[1] not in kinds:
+                        return False
+            elif groups[f["only_on"]] and class_of(task) == f["work"]:
+                if core not in groups[f["only_on"]]:
+                    return False
+        return True
+
+    names = list(policy["classes"])
+    wishes = [w for w in policy["prefer"] if groups[w["cores"]]]
+    for stage in t.stages:
+        who, later = {}, set()  # equal tasks count as one
+        for core, task in reversed(stage):
+            if task not in who:
+                who[task] = frozenset(c for c in cores.all if may(c, task)), class_of(task)
+            later.add(task)
+            harts, name = who[task]
+            assert core in harts
+            wish = {
+                n: ([(core in groups[w["cores"]]) != (n == w["work"]) for w in wishes], i)
+                for i, n in enumerate(names)
+            }
+            for other in later:
+                other_harts, other_name = who[other]
+                # Wishes first, then the order of the classes. Within a class, largest first
+                # among tasks that the same cores may run.
+                assert core not in other_harts or wish[name] <= wish[other_name]
+                assert (harts, name) != (other_harts, other_name) or other[3] <= task[3]
+
+
 def make_plan(path, system, model="olmoe", given=None):
     experts, chosen, _, _, layers = MODELS[model]
     return tool.Plan(tool.read_policy(path), tool.System(system_file(SYSTEMS[system])),
                      tool.Model(layers, experts, chosen), given)  # fmt: skip
+
+
+def random_plans(count):
+    """Policies that the tool accepts, each for one system."""
+    rnd = random.Random(1)
+    systems = ["4 equal", "8 narrow + 8 wide", "8 narrow + 1 wide", "mixed memories"]
+    while count:
+        policy = random_policy(rnd, f"random{count}")
+        system = rnd.choice(systems)
+        try:
+            plan = tool.Plan(policy, tool.System(system_file(SYSTEMS[system])), None, None, False)
+        except tool.PolicyError as e:
+            assert "no core may run" in str(e), f"{e}: {policy}"
+            continue
+        count -= 1
+        yield policy, system, plan
 
 
 def test_runtime(compiler, include, sources):
@@ -281,6 +408,13 @@ def test_runtime(compiler, include, sources):
                             groups = " ".join(" ".join(map(str, g)) for g in run[2])
                             text.append(f"{len(tables) - 1} {run[0]} {run[1]} {groups} -1")
                             cases.append((path.stem, system, m, run))
+    for policy, system, plan in random_plans(100):
+        tables.append(plan.write_c(f"policy{len(tables)}"))
+        for tokens, layer in ((1, 0), (64, 7)):
+            for run in make_runs("olmoe", tokens, layer):
+                groups = " ".join(" ".join(map(str, g)) for g in run[2])
+                text.append(f"{len(tables) - 1} {run[0]} {run[1]} {groups} -1")
+                cases.append((policy, system, "olmoe", run))
     with tempfile.TemporaryDirectory() as folder:
         names = ", ".join(f"&policy{i}" for i in range(len(tables)))
         (Path(folder) / "policies.h").write_text(
@@ -300,7 +434,10 @@ def test_runtime(compiler, include, sources):
         trace = Trace(steps, run)
         assert sorted(t for _, t in trace.steps) == list(range(len(trace.tasks))), where
         try:
-            CHECKS[name](trace, systems[system])
+            if isinstance(name, dict):
+                check_random(name, trace, systems[system])
+            else:
+                CHECKS[name](trace, systems[system])
         except AssertionError:
             raise AssertionError(f"{where}: the cores did something else") from None
     print(f"{len(tables)} tables, {len(cases)} runs")
@@ -367,7 +504,15 @@ BAD = {  # a file, and a part of the message
     START + "groups: { a: { pick: 1/1 } }\n"
     "filter: [{ cores: a, only: [down], when: batch_tokens == 1 }]\n": "no core may run gate",
     START + "parameters: { cut: 1 }\n": "parameter",
-    "schema: 1\nuse: balanced\nwith: { size: 1/2 }\n": "size",
+    "schema: 1\nuse: balanced\nwith: { sise: 1/2 }\n": "Did you mean 'size'",
+    "schema: 1\nname: default\n": "words of C",
+    START + "groups: { a: }\n": "mapping",
+    START + "groups: { a: { pick: 1 } }\nfilter: [5]\n": "mapping",
+    START + "take: { order: [mixed] }\n": "mixed",
+    START + "classes: { '*/': { when: load >= 2 }, b: {} }\n": "not a name",
+    START + "classes: { a: { when: tokens >= 1.5 }, b: {} }\n": "too fine",
+    START + "classes: { a: { when: layer != 99 }, b: {} }\n": "16 layers",
+    START + "classes: { a: { when: expert != 99 }, b: {} }\n": "64 experts",
     "schema: 1\nuse: no_such_policy\n": "no_such_policy",
 }  # fmt: skip
 
@@ -393,9 +538,104 @@ def test_refusals():
             assert result.returncode == 1 and wanted in result.stderr, f"{text}{result}"
             assert "Traceback" not in result.stderr and not Path(f"{folder}/out.c").exists(), text
         text = START + "groups: { a: { pick: 1 }, b: { speed: '> 1' } }\n"
+        for option, wanted in (("--model", "nothing"), ("-o", "no/out.c"), ("--report", "no/r")):
+            result = try_policy(folder, text, option, f"{folder}/{wanted}")
+            assert result.returncode == 1 and "Traceback" not in result.stderr, result
         for option in ("a=p0.c2", "a=p9", "a", "b=p0.c0", "c=p0.c0"):
             result = try_policy(folder, text, "--group", option)
             assert result.returncode == 1 and "--group" in result.stderr, f"{option}: {result}"
+
+
+FAST = "groups: { fast: { speed: '>= 1.5' }, slow: { speed: '< 1.5' } }\n"
+ACCEPTED = {  # a file for 2n2w, and its notes
+    # Every kind of work has a core, but not always the same one.
+    FAST + "filter: [{ cores: slow, only: [experts], when: batch_tokens == 1 },\n"
+    "  { cores: fast, only: [attention, output, scores, shares] }]\n": ["still does its share"],
+    FAST + "classes: { e: { when: part == expert }, rest: {} }\n"
+    "filter: [{ work: e, only_on: fast }, { work: rest, only_on: slow },\n"
+    "  { cores: fast, only: [experts, scores, shares] },\n"
+    "  { cores: slow, only: [attention, output, scores, shares] }]\n": [],
+    "take: { divide: experts, help: none }\n":
+        ["take.divide makes no difference", "take.help makes no difference"],
+    "classes: { a: { when: load >= 2 }, b: { when: load >= 3 }, c: {} }\n": ["class b gets no work"],
+    "classes: { a: { when: load >= 2 and load < 1 }, c: {} }\n": ["class a gets no work"],
+    "classes: { a: { when: part != mixer }, c: {} }\n":
+        ["no work of part mixer yet", "class c gets no work"],
+    "classes: { a: { when: part == dense }, c: {} }\n":
+        ["no work of part dense yet", "class a gets no work"],
+    FAST + "classes: { a: { when: load >= 2 }, c: {} }\n"
+    "prefer: [{ work: a, cores: fast }, { work: c, cores: fast }]\n":
+        ["prefer, rule 2 makes no difference"],
+    "classes: { a: { when: load >= 2, take: { divide: equal, lists: core } }, c: {} }\n": [],
+    "parameters:\nfilter:\nprefer:\ngroups:\ntake:\n": [],
+}  # fmt: skip
+
+
+def test_notes():
+    with tempfile.TemporaryDirectory() as folder:
+        for text, wanted in ACCEPTED.items():
+            result = try_policy(folder, START + "cut: none\n" + text)
+            notes = re.findall("  note: (.*)", result.stdout)
+            assert result.returncode == 0 and len(notes) == len(wanted), f"{text}{result}"
+            assert all(w in n for w, n in zip(wanted, notes)), f"{text}{notes}"
+        result = try_policy(folder, "schema: 1\nuse: balanced\nwith: { size: 1/4 }\n")
+        assert result.returncode == 0, result
+    # Without `lists: memory`, the wish has nothing to choose from.
+    policy = {"schema": 1, "name": "near", "cut": "none", "prefer": ["near_weights"]}
+    plan = tool.Plan(policy, tool.System(system_file(SYSTEMS["two memories"])))
+    assert plan.notes == ["prefer, rule 1 makes no difference here"]
+
+
+def test_systems():
+    """Which cores share the closest shared level."""
+    both = ["c0", "c1"]
+    pad = {"kind": "scratchpad", "size": "1MB", "stride": "1MB"}
+
+    def clusters(**more):
+        raw = system_file([(4, N, 0), (4, N, 0)])
+        raw["memory"] |= more
+        return [c.cluster for c in tool.System(raw).cores]
+
+    halves, one = [0] * 4 + [1] * 4, [0] * 8
+    far = {"far": {**pad, "per": "system", "latency": 20, "cores": both}}
+    near = {"near": {**pad, "per": "class", "latency": 2, "cores": both}}
+    close = {"close": {**pad, "per": "system", "latency": 2, "cores": both}}
+    own = {"own": {**pad, "per": "core", "latency": 1, "cores": both}}
+    assert clusters() == halves and clusters(**far) == halves and clusters(**own) == halves
+    assert clusters(**far, **near) == halves and clusters(**close) == one
+    raw = system_file([(4, N, 0), (4, N, 0)])
+    for k in ("l2_0", "l2_1"):
+        del raw["memory"][k]
+    for k in ("l1_0", "l1_1"):
+        raw["memory"][k]["next"] = "l3"
+    raw["memory"]["l3"] = {"kind": "cache", "per": "system", "size": "1MB", "latency": 30,
+                           "next": "dram0"}  # fmt: skip
+    assert [c.cluster for c in tool.System(raw).cores] == one
+    raw["simulation"] = None
+    raw["cores"]["c0"] = {"id": 0, "count": 4, "isa": "rv64gc"}  # no vector unit
+    policy = tool.read_policy(ROOT / "policies/one_list.yaml")
+    plan = tool.Plan(policy, tool.System(raw))
+    assert plan.takes[0] == () and plan.takes[4] and "no matrices" in plan.report()
+    for broken in ({"schema": 1}, {**raw, "memory": None}, {**raw, "cores": {"a": 3}}):
+        try:
+            tool.System(broken)
+        except tool.PolicyError:
+            continue
+        raise AssertionError(f"accepted: {broken}")
+    code = make_plan(ROOT / "policies/early_layers_apart.yaml", "one core").write_c()
+    assert "{MOEV_FACT_LAYER, MOEV_LESS, 3}" in code
+    # Constants that the built-in schedule and the kernels need.
+    code = make_plan(ROOT / "policies/one_list.yaml", "scratchpads").write_c()
+    assert code.count(".blocks_ahead = 1") == 8 and code.count(".start_apart = 10368") == 8
+
+
+def test_shares():
+    """Limits on work that is not a task, which the traces can't show."""
+    for word, kind in (("scores", "HEADS"), ("shares", "SHARES")):
+        policy = {"schema": 1, "name": "x", "groups": {"a": {"pick": 1}},
+                  "filter": [{"cores": "a", "only": [word]}]}  # fmt: skip
+        plan = tool.Plan(policy, tool.System(system_file(SYSTEMS["4 equal"])))
+        assert f"{{.kinds = 1u << MOEV_KIND_{kind}}}" in plan.write_c()
 
 
 def test_report():
@@ -417,7 +657,7 @@ cut: none
   group helper: none
   group one: p0.c1
   p0.c0: rest, then busy
-  p0.c1: only down
+  p0.c1: rest, then busy. Only down
   p1.c0, p1.c1: busy, then rest
   note: group one was named in the command: p0.c1
   note: group helper has no cores here, so its rules have no effect
@@ -436,6 +676,9 @@ def main():
     assert all(yaml.safe_load(p.read_text())["name"] == p.stem for p in POLICIES)
     test_takes()
     test_refusals()
+    test_notes()
+    test_systems()
+    test_shares()
     test_report()
     test_runtime(sys.argv[1], sys.argv[2], sys.argv[3:])
 

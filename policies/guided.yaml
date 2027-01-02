@@ -1,5 +1,6 @@
 # Large tasks first, small ones at the end.
 schema: 1
 name: guided
+parameters: { size: 1/2 }
 
-cut: { until: share_left <= 1/2 }
+cut: { until: share_left <= size }
