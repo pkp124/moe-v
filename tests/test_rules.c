@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { EXPERTS = 8, PANELS = 5, TASKS = EXPERTS * 3 * PANELS, BLOCK = 1536, CUT = 128 };
-enum { MANY_HARTS = 512 };
+enum { MANY_HARTS = 600 };
 enum { BATCH = 12, LAYER = 1 };
 
 static const uint32_t expert_tokens[EXPERTS] = {3, 40, 1, 12, 7, 12, 2, 23};

@@ -45,7 +45,7 @@ extern "C" {
     SPAN(BARRIER, 1, harts)                     /* waits for all harts */                          \
     SPAN(USER, 1, number)                       /* for programs, to time what they like */
 
-/* Harts with this number or a higher one are not recorded. */
+/* With more harts than this, moev_trace_start() records none of them. */
 #define MOEV_TRACE_MAX_HARTS 512
 
 #define MOEV_TRACE_NUMBER(name, count, ...) MOEV_TRACE_##name,

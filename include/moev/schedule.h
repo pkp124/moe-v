@@ -97,10 +97,10 @@ typedef struct moev_run moev_run;
 enum moev_fact {
     MOEV_FACT_TOKENS,       /* of the task */
     MOEV_FACT_LOAD,         /* in hundredths: 100 for the average of the experts in use */
-    MOEV_FACT_BATCH_TOKENS, /* of the run */
+    MOEV_FACT_BATCH_TOKENS, /* of the run. 1 for the output matrix */
     MOEV_FACT_EXPERT,       /* never holds for a matrix that belongs to no expert */
-    MOEV_FACT_LAYER,
-    MOEV_FACT_KIND, /* an enum moev_kind */
+    MOEV_FACT_LAYER,        /* for the output matrix, the number of layers */
+    MOEV_FACT_KIND,         /* an enum moev_kind */
     MOEV_NUM_FACTS
 };
 
@@ -121,8 +121,10 @@ typedef struct {
 
 /* How a list is divided in advance, if harts take from different parts of it. */
 enum moev_divide {
-    MOEV_DIVIDE_WORK,    /* each task to the part that would finish it first */
-    MOEV_DIVIDE_EXPERTS, /* the experts in use are dealt out in turn */
+    MOEV_DIVIDE_WORK, /* each task to the part that would finish it first */
+    /* The experts in use are dealt out in turn. This counts all experts of the layer, so
+     * a list with only some of them can be divided unevenly. */
+    MOEV_DIVIDE_EXPERTS,
     MOEV_NUM_DIVIDES
 };
 
